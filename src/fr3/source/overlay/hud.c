@@ -698,6 +698,26 @@ void draw_hud(void)
 	}
 }
 
+static void hud_draw_tcs_abs_icons(CAR_MODEL *car_model, float center_x, float y)
+{
+	RGB_COLOUR dim = { 0x90, 0x90, 0x90, 0x90 };
+
+	if (!car_model)
+		return;
+	if (get_car_model_traction_control_enabled(car_model))
+	{
+		RGB_COLOUR *col = car_model->anti_wheelspin ? &overlay_colour_gold : &dim;
+		hud_draw_formatted_texture_graphic(center_x - 18.0f, y, 0.0f, 0, 0.0f, 0.0f,
+			HUD_JUSTIFICATION_CENTRE, &hud_tcs_icon_graphic, col, 1);
+	}
+	if (get_car_model_anti_lock_brakes_enabled(car_model))
+	{
+		RGB_COLOUR *col = car_model->anti_wheelskid ? &overlay_colour_gold : &dim;
+		hud_draw_formatted_texture_graphic(center_x + 18.0f, y, 0.0f, 0, 0.0f, 0.0f,
+			HUD_JUSTIFICATION_CENTRE, &hud_antilock_brakes_graphic, col, 1);
+	}
+}
+
 // FUNCTION: 0x52c210
 void hud_draw_dials_out_car(ENTITY *car_en, CAR_MODEL *car_model, DATABASE_ENGINE *engine)
 {
@@ -719,11 +739,13 @@ void hud_draw_dials_out_car(ENTITY *car_en, CAR_MODEL *car_model, DATABASE_ENGIN
 	{
 		add_hud_text_item(589.0f, 365.0f, buffer, &hud_col_light_blue, 1, 0, HUD_JUSTIFICATION_CENTRE, 1);
 		hud_draw_gear(589.0f, 341.0f, car_model->gear);
+		hud_draw_tcs_abs_icons(car_model, 589.0f, 400.0f);
 	}
 	else
 	{
 		add_hud_text_item(576.0f, 365.0f, buffer, &hud_col_light_blue, 1, 0, HUD_JUSTIFICATION_CENTRE, 1);
 		hud_draw_gear(576.0f, 341.0f, car_model->gear);
+		hud_draw_tcs_abs_icons(car_model, 576.0f, 400.0f);
 	}
 }
 
@@ -752,6 +774,7 @@ void hud_draw_dials_in_car(ENTITY *car_en, CAR_MODEL *car_model, CAR_DATABASE *c
 	float_to_int(speed, &speed_value);
 	safe_swprintf(buffer, 32, L"D%3d", speed_value);
 	add_hud_text_item(450.0f, 432.0f, buffer, &hud_col_light_blue, 1, 0, HUD_JUSTIFICATION_CENTRE, 1);
+	hud_draw_tcs_abs_icons(car_model, 320.0f, 432.0f);
 }
 
 // FUNCTION: 0x52c4f0
@@ -773,6 +796,7 @@ void hud_draw_dials_split_screen(ENTITY *car_en, CAR_MODEL *car_model, DATABASE_
 	float_to_int(speed, &speed_value);
 	safe_swprintf(buffer, 32, L"D%3d", speed_value);
 	add_hud_text_item(layout->speed_x, layout->speed_y, buffer, &hud_col_light_blue, 1, 0, HUD_JUSTIFICATION_CENTRE, 1);
+	hud_draw_tcs_abs_icons(car_model, layout->speed_x, layout->speed_y + 24.0f);
 }
 
 // FUNCTION: 0x52c600
