@@ -1,0 +1,207 @@
+/* Object 552 (0x523980-0x523d28), between db_track.c and db_tun.c: a list of up to 20 body models (name,
+   object filename, loaded 3d object) that is loaded, attached to the body database and unloaded as a set.
+   No __FILE__ reference; file and all names ours. */
+
+#include <string.h>
+#include <stdlib.h>
+#include <gamepool.h>
+#include <safestr.h>
+#include <obj3d.h>
+#include <bodylist.h>
+#include "../fr3/source/database/bodybase.h"
+
+#define BODY_MODEL_MEMORY_POOL 6
+
+enum
+{
+	BODY_MODEL_LIST_EMPTY = 1,
+	BODY_MODEL_LIST_CHANGED,
+	BODY_MODEL_LIST_LOADED
+};
+
+
+
+int get_number_of_body_models(BODY_MODEL_LIST *list);
+void set_number_of_body_models(BODY_MODEL_LIST *list, int number);
+void set_body_model_list_state(BODY_MODEL_LIST *list, int state);
+char *get_body_model_filename(BODY_MODEL_LIST *list, int index);
+void set_body_model_filename(BODY_MODEL_LIST *list, int index, char *filename);
+void set_body_model_name(BODY_MODEL_LIST *list, int index, char *name);
+void sort_body_models(BODY_MODEL_LIST *list);
+void attach_body_models(BODY_MODEL_LIST *list);
+
+// FUNCTION: 0x523980
+int find_body_model(BODY_MODEL_LIST *list, char *filename)
+{
+	int number = get_number_of_body_models(list);
+	int i;
+	int found = -1;
+
+	for (i = 0; i < number; i++)
+	{
+		if (!strcmp(get_body_model_filename(list, i), filename))
+		{
+			found = i;
+			break;
+		}
+	}
+
+	return found;
+}
+
+// FUNCTION: 0x5239e0
+void add_body_model(BODY_MODEL_LIST *list, char *filename, char *name)
+{
+	int number;
+
+	if (find_body_model(list, filename) != -1)
+		return;
+	number = get_number_of_body_models(list);
+	set_body_model_filename(list, number, filename);
+	set_body_model_name(list, number, name);
+	set_number_of_body_models(list, number + 1);
+	set_body_model_list_state(list, BODY_MODEL_LIST_CHANGED);
+}
+
+// FUNCTION: 0x523a40
+void remove_body_model(BODY_MODEL_LIST *list, char *filename)
+{
+	int index = find_body_model(list, filename);
+
+	if (index > -1)
+	{
+		set_body_model_filename(list, index, "");
+		sort_body_models(list);
+	}
+}
+
+// FUNCTION: 0x523a70
+int count_body_models(BODY_MODEL_LIST *list)
+{
+	int number = 0;
+	int i;
+
+	for (i = 0; i < MAX_BODY_MODELS; i++)
+	{
+		if (strlen(list->models[i].filename) > 0)
+			number++;
+	}
+
+	set_number_of_body_models(list, number);
+	return number;
+}
+
+// FUNCTION: 0x523ac0
+int compare_body_models(const void *a, const void *b)
+{
+	return strcmp(a, b);
+}
+
+// FUNCTION: 0x523ad0
+void sort_body_models(BODY_MODEL_LIST *list)
+{
+	qsort(list, count_body_models(list), sizeof(BODY_MODEL), compare_body_models);
+}
+
+// FUNCTION: 0x523b00
+char *get_body_model_filename(BODY_MODEL_LIST *list, int index)
+{
+	return list->models[index].filename;
+}
+
+// FUNCTION: 0x523b20
+char *get_body_model_name(BODY_MODEL_LIST *list, int index)
+{
+	return list->models[index].name;
+}
+
+// FUNCTION: 0x523b40
+int get_body_model_object(BODY_MODEL_LIST *list, int index)
+{
+	return list->models[index].object;
+}
+
+// FUNCTION: 0x523b60
+void set_body_model_filename(BODY_MODEL_LIST *list, int index, char *filename)
+{
+	safe_strcpy(list->models[index].filename, BODY_MODEL_FILENAME_LENGTH, filename);
+}
+
+// FUNCTION: 0x523b90
+void set_body_model_name(BODY_MODEL_LIST *list, int index, char *name)
+{
+	safe_strcpy(list->models[index].name, BODY_MODEL_NAME_LENGTH, name);
+}
+
+// FUNCTION: 0x523bc0
+void set_body_model_object(BODY_MODEL_LIST *list, int index, int object)
+{
+	list->models[index].object = object;
+}
+
+// FUNCTION: 0x523be0
+void clear_body_model_list(BODY_MODEL_LIST *list)
+{
+	memset(list, 0, sizeof(BODY_MODEL_LIST));
+	list->state = BODY_MODEL_LIST_EMPTY;
+}
+
+// FUNCTION: 0x523c00
+void load_body_models(BODY_MODEL_LIST *list)
+{
+	int number = get_number_of_body_models(list);
+	int i;
+
+	sort_body_models(list);
+
+	for (i = 0; i < number; i++)
+		set_body_model_object(list, i, load_object_3d_database(get_game_memory_pool(BODY_MODEL_MEMORY_POOL), get_body_model_filename(list, i)));
+
+	set_body_model_list_state(list, BODY_MODEL_LIST_LOADED);
+	attach_body_models(list);
+}
+
+// FUNCTION: 0x523c60
+void unload_body_models(BODY_MODEL_LIST *list)
+{
+	int i;
+
+	for (i = get_number_of_body_models(list) - 1; i >= 0; i--)
+		unload_object_3d_database(get_game_memory_pool(BODY_MODEL_MEMORY_POOL), get_body_model_object(list, i), 0);
+
+	clear_body_model_list(list);
+}
+
+// FUNCTION: 0x523ca0
+int get_number_of_body_models(BODY_MODEL_LIST *list)
+{
+	return list->number_of_models;
+}
+
+// FUNCTION: 0x523cb0
+void set_number_of_body_models(BODY_MODEL_LIST *list, int number)
+{
+	list->number_of_models = number;
+}
+
+// FUNCTION: 0x523cc0
+void set_body_model_list_state(BODY_MODEL_LIST *list, int state)
+{
+	list->state = state;
+}
+
+// FUNCTION: 0x523cd0
+void attach_body_models(BODY_MODEL_LIST *list)
+{
+	int number = get_number_of_body_models(list);
+	int i;
+
+	for (i = 0; i < number; i++)
+	{
+		char *name = get_body_model_name(list, i);
+		DATABASE_BODY *body = get_database_body_data_from_database_name(name);
+
+		*(int *)&body->database_id = get_body_model_object(list, i);
+		set_body_database_dimensions(body, get_object_3d_id_from_name(*(int *)&body->database_id, name));
+	}
+}

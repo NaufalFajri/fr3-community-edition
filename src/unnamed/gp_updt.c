@@ -1,0 +1,20 @@
+/* gp_updt.c (our file name, after FR2's layout): gameplay entity update: per-frame message, then sort and process the message list. Registers itself in the per-type update table at 0x8e07f0. */
+
+#include <entity.h>
+#include <gameplay.h>
+
+// FUNCTION: 0x4f19e0
+void update_gameplay_entity_fn(void)
+{
+	ENTITY *gameplay_en = get_gameplay_entity();
+
+	notify_entity(7, gameplay_en, gameplay_en);
+	sort_gameplay_message_list();
+	process_gameplay_message_list();
+}
+
+// FUNCTION: 0x4f1a00
+void overload_gameplay_update_functions(void)
+{
+	fn_update_entity[ENTITY_TYPE_GAMEPLAY] = update_gameplay_entity_fn;
+}

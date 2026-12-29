@@ -1,0 +1,16 @@
+# The game's files are copyrighted: never commit them. They belong in build64/run, which is ignored.
+/3rdparty/
+/build/
+/build64/
+/buildlinux/
+*.exe
+*.dll
+*.wma
+*.wmv
+*.wav
+*.spc
+*.vso
+*.pso
+_tmp*/
+__pycache__/
+desktop.ini

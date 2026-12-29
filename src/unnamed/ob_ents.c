@@ -1,0 +1,214 @@
+/* Entity system, ob_ents.c (our name, after FR2's file layout): the obstacles that stand along a track, those placed by its
+   database and those a script adds. initialise_obstacle_entities, reset_obstacle_entities, create_script_positioned_obstacle and
+   destroy_script_positioned_obstacle_entities are FR2's names. Original range 0x4da440-0x4da9f6. */
+
+#include <string.h>
+#include <gamepool.h>
+#include <entity.h>
+#include <ent_data.h>
+#include <app3d.h>
+#include <misc3d.h>
+#include <obj3d.h>
+#include <matrix.h>
+#include <gp_misc.h>
+#include <ai_track.h>
+#include <trackdb.h>
+#include "../fr3/source/database/db_mat.h"
+#include <parser.h>
+
+#define GAME_POOL_OBSTACLE_OBJECTS 0x1f
+
+extern OBJECT_3D_INSTANCE *construct_3d_object(MEMORY_POOL pool, object_3d_id_number id);
+extern float *get_object_3d_collision_bounds(object_3d_id_number id);
+extern void destruct_game_3d_object(int pool, OBJECT_3D_INSTANCE *instance);
+extern ENTITY *get_sector_from_interpolant(float interpolant, int a);
+extern ENTITY *get_first_sector(void);
+extern ENTITY *get_next_sector(ENTITY *track);
+extern void balance_obstacles_between_sectors(void);
+extern ENTITY *create_obstacle_entity(int sub_type, float interpolant, VECTOR *position, OBJECT_3D_INSTANCE *object, int update, int on_ground);
+extern struct DATABASE_BODY *get_closest_database_body(float *bounding_box, float *x_scale, float *y_scale, float *z_scale,
+	float *average_scale, object_3d_id_number sub_object_id);
+
+// FUNCTION: 0x4da440
+void initialise_obstacle_entities(void)
+{
+	ENTITY *last_en = 0;
+	int object_count = get_track_number_of_moveable_objects();
+
+	if (object_count > 0)
+	{
+		TRACK_MOVEABLE_OBJECT *object_list = get_track_moveable_objects();
+		float interpolant = 0.0f;
+		int loop;
+
+		for (loop = 0; loop < object_count; loop++)
+		{
+			VECTOR scale;
+			VECTOR position;
+			float x_scale;
+			float y_scale;
+			float average_scale;
+			float z_scale;
+			int vertex;
+			ENTITY *en;
+			ENTITY *parent;
+			DATABASE_MATERIAL *material;
+			float *bounding_box;
+			struct DATABASE_BODY *body;
+
+			position.x = object_list[loop].instance->vp.position.x;
+			position.y = object_list[loop].instance->vp.position.y;
+			position.z = object_list[loop].instance->vp.position.z;
+			position.w = object_list[loop].instance->vp.position.w;
+			en = create_obstacle_entity(3, interpolant, &position, object_list[loop].instance, 1, 0);
+			material = get_database_material_data_from_sub_object_id(object_list[loop].id);
+			if (!material)
+				material = get_database_material_data("WOOD");
+			((OBSTACLE_ENTITY *)en->data)->material = material;
+			((OBSTACLE_ENTITY *)en->data)->resettable = 0;
+			if (object_list[loop].id.database_id == material->resettable_sub_object_id.database_id
+				&& object_list[loop].id.database_index == material->resettable_sub_object_id.database_index
+				&& object_list[loop].id.type == material->resettable_sub_object_id.type
+				&& object_list[loop].id.index == material->resettable_sub_object_id.index)
+				((OBSTACLE_ENTITY *)en->data)->resettable = 1;
+			if (object_list[loop].has_parent)
+			{
+				if (!object_list[loop].parent_index)
+					last_en = en;
+				else
+					insert_entity_into_parents_child_list(en, LIST_TYPE_FRAGMENT, last_en, 0);
+			}
+			interpolant = find_interpolant_on_track_for_point(&position, 0, do_not_use_externd_ai_track->num_vecs - 1);
+			parent = get_sector_from_interpolant(0.0f, 0);
+			insert_entity_into_parents_child_list(en, LIST_TYPE_OBSTACLE, parent, 0);
+			bounding_box = get_object_3d_collision_bounds(object_list[loop].instance->scene_id);
+			body = get_closest_database_body(bounding_box, &x_scale, &y_scale, &z_scale, &average_scale,
+				object_list[loop].instance->scene_id);
+			scale.x = x_scale;
+			scale.y = y_scale;
+			scale.z = z_scale;
+			scale.w = average_scale;
+			((OBSTACLE_ENTITY *)en->data)->scale = scale;
+			((OBSTACLE_ENTITY *)en->data)->body = body;
+			((OBSTACLE_ENTITY *)en->data)->track_object = &object_list[loop];
+			vertex = calc_current_vertex(interpolant, 0);
+			((OBSTACLE_ENTITY *)en->data)->interpolant = interpolant;
+			((OBSTACLE_ENTITY *)en->data)->current_vertex = vertex;
+			((OBSTACLE_ENTITY *)en->data)->start_interpolant = interpolant;
+			((OBSTACLE_ENTITY *)en->data)->offset = 0.0f;
+			copy_matrix(&((OBSTACLE_ENTITY *)en->data)->viewpoint, &object_list[loop].instance->vp);
+			copy_matrix(&((OBSTACLE_ENTITY *)en->data)->start_viewpoint, &object_list[loop].instance->vp);
+			((OBSTACLE_ENTITY *)en->data)->viewpoint.position = object_list[loop].instance->vp.position;
+			((OBSTACLE_ENTITY *)en->data)->start_position = object_list[loop].instance->vp.position;
+		}
+	}
+	balance_obstacles_between_sectors();
+}
+
+// FUNCTION: 0x4da710
+void reset_obstacle_entities(void)
+{
+	ENTITY *track;
+
+	reset_track_moveable_objects();
+
+	for (track = get_first_sector(); track; track = get_next_sector(track))
+	{
+		ENTITY *en;
+
+		for (en = fn_get_entity_first_child[track->type][LIST_TYPE_OBSTACLE](track, LIST_TYPE_OBSTACLE); en;
+			en = fn_get_entity_child_succ[en->type][LIST_TYPE_OBSTACLE](en, LIST_TYPE_OBSTACLE))
+		{
+			TRACK_MOVEABLE_OBJECT *object = ((OBSTACLE_ENTITY *)en->data)->track_object;
+
+			if (object)
+				copy_matrix(&((OBSTACLE_ENTITY *)en->data)->viewpoint, &object->instance->vp);
+			else
+			{
+				VIEWPOINT viewpoint;
+				VECTOR *position;
+
+				set_4d_identity_matrix(&viewpoint);
+				position = &((OBSTACLE_ENTITY *)en->data)->start_position;
+				viewpoint.position.x = position->x;
+				viewpoint.position.y = position->y;
+				viewpoint.position.z = position->z;
+				viewpoint.position.w = position->w;
+				copy_matrix(&((OBSTACLE_ENTITY *)en->data)->viewpoint, &viewpoint);
+			}
+			((OBJECT_3D_INSTANCE *)((OBSTACLE_ENTITY *)en->data)->object)->visible = 1;
+			((OBSTACLE_ENTITY *)en->data)->collided = 0;
+		}
+	}
+}
+
+// FUNCTION: 0x4da7e0
+void destroy_obstacle_entities(void)
+{
+	ENTITY *track;
+
+	for (track = get_first_sector(); track; track = get_next_sector(track))
+	{
+		ENTITY *en = fn_get_entity_first_child[track->type][LIST_TYPE_OBSTACLE](track, LIST_TYPE_OBSTACLE);
+
+		while (en)
+		{
+			destroy_entity(en);
+			en = fn_get_entity_first_child[track->type][LIST_TYPE_OBSTACLE](track, LIST_TYPE_OBSTACLE);
+		}
+	}
+}
+
+// FUNCTION: 0x4da840
+ENTITY *create_script_positioned_obstacle(char *object_name, char *unused, float interpolant, float offset, int update)
+{
+	ENTITY *track = get_track_entity();
+	VECTOR position;
+	VECTOR scale;
+	float x_scale;
+	float y_scale;
+	float z_scale;
+	float average_scale;
+	int vertex;
+	object_3d_id_number id;
+	OBJECT_3D_INSTANCE *instance;
+	float *bounding_box;
+	ENTITY *en;
+	struct DATABASE_BODY *body;
+
+	vertex = calc_current_vertex(interpolant, 0);
+	get_position_with_offset_on_centre_line(interpolant, vertex, offset, &position);
+	id = get_object_3d_id_from_name(get_misc_3d_database_id(), object_name);
+	instance = construct_3d_object(get_game_memory_pool(GAME_POOL_OBSTACLE_OBJECTS), id);
+	bounding_box = get_object_3d_collision_bounds(id);
+	en = create_obstacle_entity(8, interpolant, &position, instance, update, 1);
+	((OBSTACLE_ENTITY *)en->data)->visible = 1;
+	((OBSTACLE_ENTITY *)en->data)->offset = offset;
+	body = get_closest_database_body(bounding_box, &x_scale, &y_scale, &z_scale, &average_scale, id);
+	((OBSTACLE_ENTITY *)en->data)->body = body;
+	((OBSTACLE_ENTITY *)en->data)->object_shape = id;
+	scale.x = x_scale;
+	scale.y = y_scale;
+	scale.z = z_scale;
+	scale.w = average_scale;
+	((OBSTACLE_ENTITY *)en->data)->scale = scale;
+	((OBSTACLE_ENTITY *)en->data)->material = get_database_material_data("RUBBER");
+	((OBSTACLE_ENTITY *)en->data)->resettable = 1;
+	insert_entity_into_parents_child_list(en, LIST_TYPE_OBSTACLE_GAMEPLAY, track, 0);
+	insert_entity_into_parents_child_list(en, LIST_TYPE_OBSTACLE, get_sector_from_interpolant(0.0f, 0), 0);
+	return en;
+}
+
+// FUNCTION: 0x4da990
+void destroy_script_positioned_obstacle_entities(void)
+{
+	ENTITY *track = get_track_entity();
+	ENTITY *en = fn_get_entity_first_child[track->type][LIST_TYPE_OBSTACLE_GAMEPLAY](track, LIST_TYPE_OBSTACLE_GAMEPLAY);
+
+	while (en)
+	{
+		destruct_game_3d_object(GAME_POOL_OBSTACLE_OBJECTS, (OBJECT_3D_INSTANCE *)((OBSTACLE_ENTITY *)en->data)->object);
+		destroy_entity(en);
+		en = fn_get_entity_first_child[track->type][LIST_TYPE_OBSTACLE_GAMEPLAY](track, LIST_TYPE_OBSTACLE_GAMEPLAY);
+	}
+}

@@ -1,0 +1,197 @@
+/* \modules5\graphics\pc\textscrn.c: textures that can be rendered to (screens), with their own depth buffers.
+   Names are ours. */
+
+#include <stddef.h>
+#include <debug.h>
+#include <dxerror.h>
+#include <textsys.h>
+#include <d3dwrap.h>
+#include <d3dinfo.h>
+#include <texture.h>
+#include <d3d9.h>
+
+extern unsigned short get_texture_format_pixel_size(int format_index);
+
+// FUNCTION: 0x424040
+void restore_texture_screen(SCREEN *screen)
+{
+	int depth_format;
+	long result;
+
+	if (!create_d3d_texture(screen->width, screen->height, 0, 1, screen->format, 0, &screen->texture))
+	{
+#line 31 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to recreate texture: (%d, %d)", screen->width, screen->height);
+	}
+	depth_format = 0x50;
+	if (d3d.depth_16)
+	{
+	}
+	else if (d3d.depth_24_stencil_8)
+		depth_format = 0x4b;
+	else
+	{
+#line 57 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to find a suitable depth buffer format");
+	}
+	if (!create_d3d_zbuffer(screen->width, screen->height, depth_format, 0, &screen->zbuffer))
+	{
+#line 62 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to recreate zbuffer");
+	}
+	result = screen->texture->lpVtbl->GetSurfaceLevel(screen->texture, 0, &screen->surface);
+	if (result < 0)
+	{
+#line 73 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to recreate zbuffer: %s", get_dx_error_name(result));
+	}
+}
+
+// FUNCTION: 0x424170
+void initialise_texture_screen(SCREEN *screen, int width, int height, int format_index, int levels, int render_target)
+{
+	int depth_format;
+	long result;
+	int target = 0;
+	int managed = 1;
+	int format = texture_formats[format_index];
+
+	screen->format = format;
+	if (render_target)
+	{
+		screen->render_target = 1;
+		target = 1;
+		managed = 0;
+		switch (screen->format)
+		{
+			case 0x14:
+			case 0x15:
+			case 0x16:
+				screen->format = 0x15;
+				break;
+		}
+
+		if (!d3d.render_to_argb)
+			screen->format = 0x17;
+	}
+	if (!create_d3d_texture(width, height, levels, target, screen->format, managed, &screen->texture))
+	{
+#line 138 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create texture: (%d, %d)", width, height);
+	}
+	screen->list_palette = NULL;
+	screen->format_index = format_index;
+	screen->bits_per_pixel = get_texture_format_pixel_size(format_index);
+	screen->flag_6 = 0;
+	screen->flag_3 = 0;
+	if (!render_target)
+		return;
+	depth_format = 0x50;
+	if (d3d.depth_16)
+	{
+	}
+	else if (d3d.depth_24_stencil_8)
+		depth_format = 0x4b;
+	else
+	{
+#line 180 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to find a suitable depth buffer format");
+	}
+	if (!create_d3d_zbuffer(width, height, depth_format, 0, &screen->zbuffer))
+	{
+#line 185 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create zbuffer");
+	}
+	result = screen->texture->lpVtbl->GetSurfaceLevel(screen->texture, 0, &screen->surface);
+	if (result < 0)
+	{
+#line 196 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create zbuffer: %s", get_dx_error_name(result));
+	}
+}
+
+// FUNCTION: 0x424310
+void initialise_cube_map_texture_screen(SCREEN *screen, int size, int format_index, int levels, int render_target)
+{
+	int depth_format;
+	long result;
+	int target = 0;
+	int managed = 1;
+
+	screen->format = texture_formats[format_index];
+	if (render_target)
+	{
+		screen->render_target = 1;
+		target = 1;
+		managed = 0;
+		switch (screen->format)
+		{
+			case 0x14:
+			case 0x15:
+			case 0x16:
+				screen->format = 0x15;
+				break;
+		}
+
+		if (!d3d.render_to_argb)
+			screen->format = 0x17;
+	}
+	if (!create_d3d_cube_texture(size, levels, target, screen->format, managed, &screen->cube_texture))
+	{
+#line 265 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create cubemap texture: (%d)", size);
+	}
+	screen->list_palette = NULL;
+	screen->format_index = format_index;
+	screen->bits_per_pixel = get_texture_format_pixel_size(format_index);
+	screen->flag_6 = 0;
+	screen->flag_3 = 0;
+	if (!render_target)
+		return;
+	depth_format = 0x50;
+	if (d3d.depth_16)
+	{
+	}
+	else if (d3d.depth_24_stencil_8)
+		depth_format = 0x4b;
+	else
+	{
+#line 308 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to find a suitable depth buffer format");
+	}
+	if (!create_d3d_zbuffer(size, size, depth_format, 0, &screen->zbuffer))
+	{
+#line 313 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create zbuffer");
+	}
+	/* Razorworks: the cube map's surface is taken from the 2D texture field */
+	result = screen->texture->lpVtbl->GetSurfaceLevel(screen->texture, 0, &screen->surface);
+	if (result < 0)
+	{
+#line 324 "\modules5\graphics\pc\textscrn.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create zbuffer: %s", get_dx_error_name(result));
+	}
+}
+
+// FUNCTION: 0x4244b0
+void textscrn_stub_4244b0(void)
+{
+}
+
+// FUNCTION: 0x4244c0
+SCREEN *textscrn_stub_4244c0(SCREEN *screen)
+{
+	return screen;
+}

@@ -1,0 +1,53 @@
+/* Loading and freeing all the databases (db_*.c). Function names are ours. */
+
+#include <compbase.h>
+#include <trkbase.h>
+#include <db_body.h>
+#include <carbase.h>
+#include <db_tun.h>
+#include <db_game.h>
+#include "../fr3/source/database/db_brake.h"
+#include "../fr3/source/database/db_crsnd.h"
+#include "../fr3/source/database/db_ctrl.h"
+#include "../fr3/source/database/db_mat.h"
+#include "../fr3/source/database/db_tyre.h"
+#include <databass.h>
+
+// FUNCTION: 0x51de60
+void initialise_application_databases(void)
+{
+	initialise_body_database();
+	initialise_brake_database();
+	initialise_car_sound_database();
+	initialise_control_database();
+	initialise_engine_database();
+	initialise_gearbox_database();
+	initialise_tyre_database();
+	initialise_setup_database();
+	initialise_material_database();
+	initialise_track_database();
+	initialise_track_surface_types();
+	initialise_gameplay_database();
+	initialise_car_database();
+	initialise_competition_database();
+	initialise_tuning_databases();
+}
+
+// FUNCTION: 0x51deb0
+void deinitialise_application_databases(void)
+{
+	deinitialise_tuning_databases();
+	deinitialise_car_database();
+	deinitialise_gameplay_database();
+	deinitialise_track_database();
+	deinitialise_material_database();
+	deinitialise_competition_database();
+	deinitialise_setup_database();
+	deinitialise_tyre_database();
+	deinitialise_gearbox_database();
+	deinitialise_engine_database();
+	deinitialise_control_database();
+	deinitialise_car_sound_database();
+	deinitialise_body_database();
+	deinitialise_brake_database();
+}

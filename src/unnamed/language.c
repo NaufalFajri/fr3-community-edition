@@ -1,0 +1,88 @@
+/* The language of the game: the choice in Game Options, kept in language.txt next to the exe. English without that file.
+   Original range 0x40c1c0-0x40c1d6; file name unknown, names are ours. */
+
+#include <stdio.h>
+#include <string.h>
+#include <stddef.h>
+#include <language.h>
+
+#define LANGUAGE_FILENAME "language.txt"
+#define DEFAULT_LANGUAGE 0
+
+int system_language = DEFAULT_LANGUAGE;
+
+/* The languages to choose from, in the order they are offered. FONTS\STANDARD has no Czech and no Russian letters, so those two have
+   their own fonts. */
+LANGUAGE languages[NUMBER_OF_SELECTABLE_LANGUAGES] =
+{
+	{0, "en", 0x83, L"CHANGE LANGUAGE", "standard", L"Legal IssuesRegular",
+		L"FPS LIMIT", L"ANTI-ALIASING", L"TEXTURE FILTERING",
+		{L"WINDOW", L"FULL SCREEN", L"BORDERLESS"}},
+	{2, "fr", 0x84, L"CHANGER DE LANGUE", "standard", L"Legal IssuesRegular",
+		L"LIMITE FPS", L"ANTICRENELAGE", L"FILTRAGE TEXTURES",
+		{L"FENETRE", L"PLEIN ECRAN", L"SANS BORDURE"}},
+	{3, "gr", 0x85, L"SPRACHE \x00c4NDERN", "standard", L"Legal IssuesRegular",
+		L"FPS-LIMIT", L"KANTENGL\x00c4TTUNG", L"TEXTURFILTER",
+		{L"FENSTER", L"VOLLBILD", L"RANDLOS"}},
+	{4, "it", 0x86, L"CAMBIA LINGUA", "standard", L"Legal IssuesRegular",
+		L"LIMITE FPS", L"ANTI-ALIASING", L"FILTRO TEXTURE",
+		{L"FINESTRA", L"SCHERMO INTERO", L"SENZA BORDI"}},
+	{5, "sp", 0x87, L"CAMBIAR IDIOMA", "standard", L"Legal IssuesRegular",
+		L"L\x00cdMITE FPS", L"ANTIALIASING", L"FILTRO TEXTURAS",
+		{L"VENTANA", L"PANTALLA COMPLETA", L"SIN BORDES"}},
+	{7, "cz", 0x88, L"ZM\x011aNIT JAZYK", "czech", L"MS UI Gothic",
+		L"LIMIT FPS", L"VYHLAZOV\x00c1N\x00cd", L"FILTR TEXTUR",
+		{L"OKNO", L"CEL\x00c1 OBRAZOVKA", L"BEZ OKRAJ\x016e"}},
+	{8, "ru", 0x8a, L"\x0421\x041c\x0415\x041d\x0418\x0422\x042c \x042f\x0417\x042b\x041a", "russia", L"ARIAL",
+		L"\x041b\x0418\x041c\x0418\x0422 FPS", L"\x0421\x0413\x041b\x0410\x0416\x0418\x0412\x0410\x041d\x0418\x0415", L"\x0424\x0418\x041b\x042c\x0422\x0420 \x0422\x0415\x041a\x0421\x0422\x0423\x0420",
+		{L"\x041e\x041a\x041d\x041e", L"\x041f\x041e\x041b\x041d\x042b\x0419 \x042d\x041a\x0420\x0410\x041d", L"\x0411\x0415\x0417 \x0420\x0410\x041c\x041a\x0418"}}
+};
+
+// FUNCTION: 0x40c1c0
+int initialise_language(void)
+{
+	char code[8];
+	FILE *file = fopen(LANGUAGE_FILENAME, "r");
+	int i;
+
+	system_language = DEFAULT_LANGUAGE;
+	if (!file)
+		return system_language;
+	if (fscanf(file, "%7s", code) == 1)
+	{
+		for (i = 0; i < NUMBER_OF_SELECTABLE_LANGUAGES; i++)
+		{
+			if (!stricmp(code, languages[i].code))
+				system_language = languages[i].language;
+		}
+	}
+	fclose(file);
+	return system_language;
+}
+
+/* Without the file (a folder that can't be written to) the choice only lasts until the game is closed. */
+void set_system_language(int language)
+{
+	FILE *file;
+
+	system_language = language;
+	file = fopen(LANGUAGE_FILENAME, "w");
+	if (!file)
+		return;
+	fprintf(file, "%s\n", languages[get_language_index(language)].code);
+	fclose(file);
+}
+
+/* The language's place in languages[]. */
+int get_language_index(int language)
+{
+	int i;
+
+	for (i = 0; i < NUMBER_OF_SELECTABLE_LANGUAGES; i++)
+	{
+		if (languages[i].language == language)
+			return i;
+	}
+
+	return 0;
+}

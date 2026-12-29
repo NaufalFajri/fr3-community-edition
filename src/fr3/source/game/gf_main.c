@@ -1,0 +1,479 @@
+/* \fr3\source\game\gf_main.c: setting up and clearing away a race, the game flow's state and its setters.
+   File and function names from FR2's gf_main.c (the exe has no string with this file's name). */
+
+#include <string.h>
+
+#include <backrend.h>
+#include <entity.h>
+#include <ev_push.h>
+#include <ev_stack.h>
+#include <efftex.h>
+#include <game.h>
+#include <gameflow.h>
+#include <gamepool.h>
+#include <gametype.h>
+#include <safemem.h>
+#include <safestr.h>
+#include <sndbank.h>
+#include <soundeff.h>
+#include <tracklin.h>
+#include <replay.h>
+#include <ai_track.h>
+#include <gf_funcs.h>
+#include "../database/db_car.h"
+#include <fader.h>
+#include <hud.h>
+#include <netgame.h>
+#include <physics.h>
+#include <phy_coll.h>
+#include <at49a440.h>
+#include <gameplay.h>
+#include <sndload.h>
+#include <trackld.h>
+#include <ss_init.h>
+#include <ss_dt.h>
+#include <ob_ents.h>
+#include <physcube.h>
+#include <gameloop.h>
+#include <ss_updt.h>
+#include <anysound.h>
+#include <trigs.h>
+#include <hscore.h>
+#include <vibrate.h>
+#include <netmem.h>
+#include <db_body.h>
+#include <trackdb.h>
+#include <databass.h>
+#include <bodylist.h>
+#include <appnet.h>
+#include <cr_creat.h>
+#include <timeaccl.h>
+#include <partsys.h>
+#include <trkbase.h>
+#include <ent_init.h>
+#include <en_heap.h>
+#include <trackele.h>
+#include <app3dsub.h>
+#include <gf_race.h>
+#include <boosthk.h>
+#include "../database/db_mat.h"
+#include <gf_uimod.h>
+#include <en_parts.h>
+#include "../database/bodybase.h"
+
+#define MAX_PREVIOUS_UI_MODULES 20
+
+#define CLAMP(x, min, max) ((x) < (min) ? (min) : (x) > (max) ? (max) : (x))
+
+
+void create_session_sound_effect_entities(ENTITY *session);
+void initialise_3d_object_data(RACE_PARTICIPANT *participant);
+void deinitialise_3d_object_data(void);
+void application_load_track(void);
+void application_unload_track(void);
+void set_gameflow_current_stage(int stage);
+void set_gameflow_previous_gameflow_type(int gameflow_type);
+
+// FUNCTION: 0x49f5c0
+void initialise_next_race_setup(void)
+{
+	RACE_SETUP *setup = get_gameflow_next_race_setup();
+	char filename[32];
+
+	add_race_setup_trigger(setup, 4, 1.0f, 0, 0);
+	switch (setup->gameplay_type)
+	{
+		case 9:
+			safe_sprintf(filename, sizeof(filename), "GATE\\MAIN\\%s", setup->track_name);
+			load_race_setup_script(setup, filename, 0);
+			break;
+		case 10:
+			safe_sprintf(filename, sizeof(filename), "BONUS\\%s", setup->track_name);
+			load_race_setup_script(setup, filename, 0);
+			break;
+	}
+
+	set_race_setup_participant_liveries(setup);
+	copy_gameflow_next_race_setup();
+	set_gameflow_race_state(4);
+}
+
+// FUNCTION: 0x49f640
+void initialise_race_components(int restart)
+{
+	RACE_SETUP *setup = get_gameflow_race_setup();
+	int number_of_players;
+	int number_of_cars;
+	int gameplay_type;
+	ENTITY *session;
+	SOUND_BANK *bank;
+	int number_of_sounds;
+
+	set_gameflow_elements_from_race_setup(setup);
+	set_gameflow_race_state(2);
+	number_of_cars = get_gameflow_number_of_cars();
+	number_of_players = get_gameflow_number_of_players();
+	gameplay_type = get_gameflow_gameplay_type();
+	reset_replay();
+	session = create_session_entity();
+	initialise_session_data(session, number_of_players, setup->participant_list->car_data->car_group_type);
+	create_track_entity();
+	if (!restart)
+	{
+		application_load_track();
+		initialise_ground_surface_types();
+	}
+	else
+		initialise_track_sector_textures();
+	initialise_application_tyremarks();
+	register_particle_flare_and_skid_textures();
+	if (!restart)
+		position_race_setup_participants(setup);
+	create_session_directors(session);
+	initialise_director_dependant_session_data(session);
+	if (!restart)
+		initialise_3d_object_data(setup->participant_list);
+	load_ingame_sounds();
+	create_race_entities(setup);
+	create_session_sound_effect_entities(session);
+	set_initial_time_acceleration(1.0f);
+	initialise_session_directors(session);
+	initialise_physics_cubes();
+	initialise_obstacle_entities();
+	if (restart)
+		reset_hud();
+	else
+		initialise_hud();
+	create_gameplay_entity();
+	initialise_gameplay_system(gameplay_type);
+	calculate_player_cars_average_performance();
+	initialise_object_fader_system();
+	bank = get_misc_sound_bank();
+	number_of_sounds = CLAMP(number_of_cars, 1, 3);
+	load_any_sound(1, *bank, 1);
+	load_any_sound(2, *bank, 1);
+	load_any_sound(3, *bank, 1);
+	load_any_sound(4, *bank, 1);
+	load_any_sound(5, *bank, 1);
+	if (setup->gameplay_type == 2 || setup->gameplay_type == 7)
+		load_any_sound(6, *bank, number_of_sounds);
+	load_any_sound(7, *bank, number_of_sounds);
+	load_any_sound(8, *bank, number_of_sounds);
+	load_any_sound(9, *bank, 1);
+	load_any_sound(10, *bank, 1);
+	load_any_sound(11, *bank, 1);
+	load_any_sound(12, *bank, number_of_sounds);
+	load_any_sound(13, *bank, number_of_sounds);
+	load_any_sound(14, *bank, number_of_sounds);
+	load_any_sound(15, *bank, number_of_sounds);
+	load_any_sound(16, *bank, number_of_sounds);
+	load_any_sound(17, *bank, number_of_sounds);
+	attach_first_trigger_to_cars();
+	reset_particle_system();
+	if (number_of_players == 2)
+		set_particle_density(0.5f);
+	else
+		set_particle_density(1.0f);
+	build_application_dynamic_object_lists();
+	set_show_static_wheels_flag(0);
+	set_session_speed_limit(session, 200.0f);
+	set_disable_all_physics_flag(0);
+	memset(get_gameflow_race_results_ptr(), 0, sizeof(RACE_RESULTS));
+	preload_track_texture_lists();
+	clear_highscore_flags();
+}
+
+// FUNCTION: 0x49f910
+void gf_main_stub_49f910(void)
+{
+}
+
+// FUNCTION: 0x49f920
+void deinitialise_race_components(int restart)
+{
+	set_gameloop_iteration_scale(1);
+	if (get_network_connection_type())
+		set_local_network_race_machine_state(5);
+	reset_network_race();
+	deinitialise_application_misc_objects();
+	if (restart)
+		reset_obstacle_entities();
+	deinitialise_object_fader_system();
+	if (!restart)
+		deinitialise_hud();
+	deinitialise_gameplay_system();
+	destroy_gameplay_entity();
+	free_physics_cubes();
+	reset_vibrations();
+	destroy_race_entities();
+	destroy_director_entities();
+	if (!restart)
+		application_unload_track();
+	destroy_track_entity();
+	if (!restart)
+		deinitialise_3d_object_data();
+	destroy_session_entity();
+	unload_ingame_sounds();
+	set_gameflow_race_state(4);
+	report_entities_in_use();
+	clear_highscore_flags();
+}
+
+// FUNCTION: 0x49f9c0
+void create_session_sound_effect_entities(ENTITY *session)
+{
+	create_sound_effect_entity(session, 2);
+	create_sound_effect_entity(session, 3);
+	create_sound_effect_entity(session, 1);
+}
+
+// FUNCTION: 0x49f9f0
+void initialise_game_events(void)
+{
+	get_gameflow_number_of_players();
+	push_stop_events();
+	push_overlay_events(model_events, "Model Events");
+	push_overlay_events(deinitialise_time_acceleration_system, "Time acceleration Events");
+}
+
+// FUNCTION: 0x49fa20
+void deinitialise_game_events(void)
+{
+	while (get_event_stack_head())
+		pop_to_stop_events();
+}
+
+// FUNCTION: 0x49fa40
+void initialise_3d_object_data(RACE_PARTICIPANT *participants)
+{
+	BODY_MODEL_LIST *body_models = (BODY_MODEL_LIST *)gameflow->body_models;
+	RACE_PARTICIPANT *participant = participants;
+	char filename[256];
+
+	while (participant)
+	{
+		safe_sprintf(filename, sizeof(filename), "3ddata\\cars\\%s", participant->car_data->body->object_3d_shape_name);
+		add_body_model(body_models, filename, participant->car_data->body->object_3d_shape_name);
+		participant = participant->next;
+	}
+
+	load_body_models(body_models);
+}
+
+// FUNCTION: 0x49fac0
+void deinitialise_3d_object_data(void)
+{
+	unload_body_models((BODY_MODEL_LIST *)gameflow->body_models);
+}
+
+// FUNCTION: 0x49fad0
+void initialise_gameflow(void)
+{
+	gameflow = safe_malloc_aligned_memory(get_game_memory_pool(0x35), sizeof(GAMEFLOW), 0);
+	memset(gameflow, 0, sizeof(GAMEFLOW));
+	gameflow->controller_options_player_index = -1;
+	initialise_quick_race(gameflow->events);
+	set_game_focus_lost_function();
+	set_gameflow_race_state(4);
+	set_gameflow_current_stage(1);
+}
+
+// FUNCTION: 0x49fb30
+void deinitialise_gameflow(void)
+{
+	deinitialise_quick_race(gameflow->events);
+	reset_gameflow_race_setups();
+	safe_free(get_game_memory_pool(0x35), gameflow);
+	gameflow = NULL;
+}
+
+// FUNCTION: 0x49fb70
+void application_load_track(void)
+{
+	char *track_name = get_gameflow_track_name();
+
+	get_gameflow_current_track_element();
+	if (get_gameflow_number_of_players() <= 1)
+		load_track(track_name, 1);
+	else
+		load_track(track_name, 0);
+	initialise_track_surface_database();
+	load_ai_track(track_name);
+	initialise_body_database_sub_object_ids(get_track_database_id());
+	initialise_material_database_sub_object_ids(get_track_database_id());
+	initialise_track_racing_line(do_not_use_externd_ai_track->length, do_not_use_externd_ai_track->num_vecs);
+}
+
+// FUNCTION: 0x49fbe0
+void application_unload_track(void)
+{
+	unload_ai_track();
+	walk_material_database();
+	walk_body_database();
+	deinitialise_track_racing_line();
+	unload_current_track();
+	deinitialise_track_surface_database();
+	validate_3d_ground_elevation_cache_system();
+}
+
+// FUNCTION: 0x49fc10
+void prepare_race_setup_for_next_race(void)
+{
+	int *events = gameflow->events;
+	RACE_SETUP *setup;
+	char name[32];
+	char filename[32];
+
+	safe_sprintf(name, sizeof(name), get_quick_race_name(events));
+	reset_gameflow_race_setups();
+	setup = get_gameflow_next_race_setup();
+	safe_sprintf(filename, sizeof(filename), "gameplay\\%s", name);
+	load_race_setup_script(setup, filename, 0);
+	advance_quick_race(events);
+}
+
+// FUNCTION: 0x49fc80
+void set_gameflow_render_set_type(int type)
+{
+	gameflow->stored_render_set_type = type;
+}
+
+// FUNCTION: 0x49fc90
+void set_gameflow_render_set_type_invalid(void)
+{
+	gameflow->stored_render_set_type = GAME_RENDER_SET_TYPE_INVALID;
+}
+
+// FUNCTION: 0x49fca0
+void set_gameflow_new_render_set_type(int type)
+{
+	gameflow->new_render_set_type = type;
+}
+
+// FUNCTION: 0x49fcb0
+void update_gameflow_render_set_type(void)
+{
+	if (gameflow->stored_render_set_type != gameflow->new_render_set_type)
+	{
+		set_gameflow_render_set_type(gameflow->new_render_set_type);
+		initialise_game_render_set(gameflow->stored_render_set_type);
+	}
+}
+
+// FUNCTION: 0x49fcf0
+void set_render_set_type_from_gameflow_stored_render_set(void)
+{
+	set_gameflow_new_render_set_type(gameflow->stored_render_set_type);
+}
+
+// FUNCTION: 0x49fd00
+void set_gameflow_current_stage(int stage)
+{
+	gameflow->current_stage = stage;
+}
+
+// FUNCTION: 0x49fd10
+void set_gameflow_gameflow_type(int gameflow_type)
+{
+	int current_type = get_gameflow_gameflow_type();
+
+	if (gameflow_type == 4)
+	{
+		if (current_type > 0 && current_type < 8)
+			set_gameflow_previous_gameflow_type(get_gameflow_gameflow_type());
+		else
+			set_gameflow_previous_gameflow_type(gameflow_type);
+	}
+	gameflow->gameflow_type = gameflow_type;
+}
+
+// FUNCTION: 0x49fd60
+void set_gameflow_previous_gameflow_type(int gameflow_type)
+{
+	gameflow->previous_gameflow_type = gameflow_type;
+}
+
+// FUNCTION: 0x49fd70
+void set_gameflow_ford_racing_type(int ford_racing_type)
+{
+	gameflow->ford_racing_type = ford_racing_type;
+}
+
+// FUNCTION: 0x49fd80
+void initialise_gameflow_previous_ui_modules(void)
+{
+	memset(gameflow->previous_ui_modules, 0, sizeof(gameflow->previous_ui_modules));
+	gameflow->number_of_previous_ui_modules = 0;
+}
+
+// FUNCTION: 0x49fdb0
+void set_gameflow_current_ui_module(int module_type)
+{
+	gameflow->current_ui_module = module_type;
+}
+
+// FUNCTION: 0x49fdc0
+void set_gameflow_current_ui_module_to_previous(void)
+{
+	int index = get_gameflow_number_of_previous_ui_modules() - 1;
+	int previous_module_type = gameflow->previous_ui_modules[index];
+
+	gameflow->previous_ui_modules[index] = 0;
+	gameflow->number_of_previous_ui_modules = CLAMP(index, 0, MAX_PREVIOUS_UI_MODULES - 1);
+	set_gameflow_current_ui_module(previous_module_type);
+}
+
+// FUNCTION: 0x49fe10
+int get_ui_module_already_in_previous_ui_modules(int ui_module)
+{
+	int last_index = get_gameflow_number_of_previous_ui_modules() - 1;
+	int return_value = 0;
+	int index;
+
+	for (index = last_index; index >= 0; index--)
+		if (gameflow->previous_ui_modules[index] == ui_module)
+			return_value = 1;
+
+	return return_value;
+}
+
+// FUNCTION: 0x49fe50
+void set_gameflow_current_ui_module_to_previous_instance(int ui_module)
+{
+	while (1)
+	{
+		int index = get_gameflow_number_of_previous_ui_modules();
+		int current_ui_module = get_gameflow_current_ui_module_type();
+
+		if (!index || current_ui_module == ui_module)
+			return;
+		set_gameflow_current_ui_module_to_previous();
+	}
+}
+
+// FUNCTION: 0x49fe80
+void add_gameflow_previous_ui_module(int module_type)
+{
+	int index = get_gameflow_number_of_previous_ui_modules();
+
+	gameflow->previous_ui_modules[index] = module_type;
+	index++;
+	gameflow->number_of_previous_ui_modules = CLAMP(index, 0, MAX_PREVIOUS_UI_MODULES - 1);
+}
+
+// FUNCTION: 0x49fed0
+void remove_gameflow_previous_ui_module(void)
+{
+	int index = get_gameflow_number_of_previous_ui_modules() - 1;
+
+	gameflow->previous_ui_modules[index] = 0;
+	gameflow->number_of_previous_ui_modules = CLAMP(index, 0, MAX_PREVIOUS_UI_MODULES - 1);
+}
+
+// FUNCTION: 0x49ff20
+void reset_gameflow_previous_ui_modules(void)
+{
+	initialise_gameflow_previous_ui_modules();
+	add_gameflow_previous_ui_module(0x3e);
+	add_gameflow_previous_ui_module(0x13);
+}

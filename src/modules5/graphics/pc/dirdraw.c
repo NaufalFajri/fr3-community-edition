@@ -1,0 +1,1402 @@
+/* \modules5\graphics\pc\dirdraw.c: starting Direct3D, setting the display resolution, showing the finished frame, and what happens
+when the device is lost. Names are ours. */
+
+#include <math.h>
+#include <windows.h>
+#include <memalloc.h>
+#include <debug.h>
+#include <dxerror.h>
+#include <maths.h>
+#include <fpu.h>
+#include <colour.h>
+#include <winmain.h>
+#include <vertex.h>
+#include <d3dwrap.h>
+#include <textsys.h>
+#include <d3dflush.h>
+#include <appset.h>
+#include <d3dinfo.h>
+#include <d3d9.h>
+#include <d3dcaps.h>
+#include <dialog.h>
+#include <d3d.h>
+#include <vshader.h>
+#include <ui_sys.h>
+#include <psdread.h>
+#include <screens.h>
+#include <d3dstate.h>
+#include <textpix.h>
+#include <safemem.h>
+#include <usermsg.h>
+#include <dirdraw.h>
+#include <pshader.h>
+
+#define MAXIMUM_DEVICE_FUNCTIONS 32
+#define MAXIMUM_DISPLAY_FORMATS 256
+#define D3D_SDK_VERSION 31
+#define D3DFMT_A8R8G8B8 21
+#define D3DFMT_R5G6B5 23
+#define D3DFMT_D24S8 75
+#define D3DFMT_D16 80
+#define D3DERR_DEVICELOST 0x88760868
+#define D3DERR_DEVICENOTRESET 0x88760869
+
+typedef struct
+{
+	void (*lost_function)(void);
+	void (*restore_function)(void);
+} DEVICE_FUNCTIONS;
+
+extern int d3d_scene_begun;
+extern int close_requested;
+extern D3D_OBJECT *(__stdcall *Direct3DCreate9_function)(int version);
+
+MEMORY_POOL dirdraw_memory_pool = NO_MEMORY_POOL;
+int number_of_device_functions = 0;
+void (*device_lost_function)(void) = 0;
+void (*device_restored_function)(void) = 0;
+volatile int d3d_device_ready = 1;				/* the device is ready */
+D3DADAPTER_IDENTIFIER9 *display_adapters = 0;
+D3DDISPLAYMODE *display_modes = 0;				/* the display modes */
+D3D_SURFACE *synchronise_surfaces[2] = {0, 0};
+int synchronise_index = 0;
+int draw_screen_border = 0;
+int dirdraw_initialised = 0;
+unsigned short gamma_ramp[3][256];
+DEVICE_FUNCTIONS device_callback_functions[MAXIMUM_DEVICE_FUNCTIONS];
+D3DPRESENT_PARAMETERS present_parameters;
+int refresh_rate;
+int number_of_modes;
+HWND d3d_window;
+int recreate_render_target;
+int number_of_display_adapters;
+int selected_display_mode;
+int display_colour_depth;
+int application_video_width;
+static int render_scale = 1;		/* 2 with supersampling: application_video_... are twice the size of the back buffer */
+int application_video_height;
+
+extern long __stdcall GetWindowLongA(HWND window, int index);
+extern long __stdcall SetWindowLongA(HWND window, int index, long value);
+extern HMENU __stdcall GetMenu(HWND window);
+extern int __stdcall AdjustWindowRectEx(RECT *rect, unsigned long style, int menu, unsigned long ex_style);
+extern int __stdcall SystemParametersInfoA(unsigned int action, unsigned int param, void *data, unsigned int flags);
+extern void __stdcall Sleep(unsigned long time);
+extern void *__stdcall SetCursor(void *cursor);
+
+int initialise_direct3d(int unused);
+void shutdown_dirdraw(void);
+int flip_screen_colour(int a, int b, int c, RGB_COLOUR colour);
+void release_screen_surfaces(void);
+void restore_screen_surfaces(void);
+int create_d3d_device(LPARAM arg);
+int test_d3d_device(LPARAM arg);
+void wait_for_d3d_device(void);
+int reset_d3d_device(LPARAM arg);
+void get_screen_surfaces(void);
+void create_screen_target(void);
+void release_screen_target(void);
+void set_gamma_ramp(void);
+void add_device_functions(void (*lost_function)(void), void (*restore_function)(void));
+void call_device_functions(int lost);
+void create_synchronise_surfaces(void);
+void release_synchronise_surfaces(void);
+void synchronise_with_gpu(void);
+
+// FUNCTION: 0x4120b0
+int initialise_dirdraw(int a)
+{
+	dirdraw_memory_pool = create_memory_pool("Dirdraw");
+	memset(&d3d, 0, sizeof(d3d));
+	initialise_graphics_colours();
+	add_shutdown_function(shutdown_dirdraw);
+	initialise_screens();
+	clear_psd_layers();
+	if (!initialise_direct3d(a))
+		return 0;
+	dirdraw_initialised = 1;
+	read_d3d_capabilities();
+	set_fpu_control_word();
+	d3d_window = 0;
+	return 1;
+}
+
+// FUNCTION: 0x412120
+int is_dirdraw_initialised(void)
+{
+	return dirdraw_initialised;
+}
+
+// FUNCTION: 0x412130
+int initialise_direct3d(int unused)
+{
+	int formats[MAXIMUM_DISPLAY_FORMATS];
+	int number_of_formats;
+	int count;
+	int loop;
+	int mode;
+
+	d3d.object = 0;
+	d3d.device = 0;
+	number_of_display_adapters = 0;
+	display_adapters = 0;
+	d3d.object = Direct3DCreate9_function(D3D_SDK_VERSION);
+	if (!d3d.object)
+	{
+#line 282 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to initialise Direct3d");
+	}
+	number_of_display_adapters = d3d.object->lpVtbl->GetAdapterCount(d3d.object);
+	display_adapters = safe_malloc_aligned_memory(dirdraw_memory_pool, number_of_display_adapters * sizeof(D3DADAPTER_IDENTIFIER9), 0);
+
+	for (loop = 0; loop < number_of_display_adapters; loop++)
+	{
+		if (d3d.object->lpVtbl->GetAdapterIdentifier(d3d.object, loop, 0, &display_adapters[loop]) < 0)
+		{
+#line 301 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Unable to get info on an adapter");
+		}
+	}
+
+	{
+		D3DADAPTER_IDENTIFIER9 identifier;
+		int number_of_adapters = d3d.object->lpVtbl->GetAdapterCount(d3d.object);
+
+		for (loop = 0; loop < number_of_adapters; loop++)
+		{
+			if (d3d.object->lpVtbl->GetAdapterIdentifier(d3d.object, loop, 0, &identifier) < 0)
+			{
+				application_settings.display_adapter = 0;
+				break;
+			}
+			if (strcmp(application_settings.display_adapter_name, identifier.Description) == 0)
+			{
+				application_settings.display_adapter = loop;
+				break;
+			}
+		}
+
+		if (loop == number_of_adapters)
+			application_settings.display_adapter = 0;
+	}
+	number_of_formats = 0;
+	formats[number_of_formats++] = 20;
+	formats[number_of_formats++] = 21;
+	formats[number_of_formats++] = 22;
+	formats[number_of_formats++] = 23;
+	formats[number_of_formats++] = 24;
+	formats[number_of_formats++] = 25;
+	formats[number_of_formats++] = 26;
+	formats[number_of_formats++] = 29;
+	formats[number_of_formats++] = 30;
+	formats[number_of_formats++] = 31;
+	formats[number_of_formats++] = 32;
+	formats[number_of_formats++] = 33;
+	formats[number_of_formats++] = 35;
+	formats[number_of_formats++] = 36;
+	number_of_modes = 0;
+
+	for (loop = 0; loop < number_of_formats; loop++)
+		number_of_modes += d3d.object->lpVtbl->GetAdapterModeCount(d3d.object, application_settings.display_adapter, formats[loop]);
+
+	display_modes = safe_malloc_aligned_memory(dirdraw_memory_pool, number_of_modes * sizeof(D3DDISPLAYMODE), 0);
+	count = 0;
+
+	for (loop = 0; loop < number_of_formats; loop++)
+	{
+		int adapter_modes = d3d.object->lpVtbl->GetAdapterModeCount(d3d.object, application_settings.display_adapter, formats[loop]);
+
+		for (mode = 0; mode < adapter_modes; mode++)
+		{
+			if (d3d.object->lpVtbl->EnumAdapterModes(d3d.object, application_settings.display_adapter, formats[loop], mode, &display_modes[count]) < 0)
+			{
+#line 390 "\modules5\graphics\pc\dirdraw.c"
+				set_error_location(__FILE__, __LINE__, 0);
+				error_printf("Unable to get display mode from adapter");
+			}
+			count++;
+		}
+	}
+
+	return 1;
+}
+
+// FUNCTION: 0x412460
+void shutdown_dirdraw(void)
+{
+	if (d3d.target_zbuffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target_zbuffer);
+		d3d.target_zbuffer = 0;
+	}
+	release_screen_target();
+	if (d3d.front_buffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.front_buffer);
+		d3d.front_buffer = 0;
+	}
+	if (d3d.back_buffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.back_buffer);
+		d3d.back_buffer = 0;
+	}
+	if (d3d.zbuffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.zbuffer);
+		d3d.zbuffer = 0;
+	}
+	release_synchronise_surfaces();
+	if (d3d.object)
+	{
+		long result = d3d.object->lpVtbl->Release(d3d.object);
+
+		if (result < 0)
+		{
+#line 448 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Unable to release d3d8: %s", get_dx_error_name(result));
+		}
+		d3d.object = 0;
+	}
+}
+
+// FUNCTION: 0x412540
+void set_display_window(HWND window)
+{
+	d3d_window = window;
+}
+
+// FUNCTION: 0x412550
+int lock_d3d_texture(D3D_TEXTURE *texture, int level, unsigned char **data, int *pitch)
+{
+	D3DLOCKED_RECT locked;
+	long result;
+
+	*data = 0;
+	*pitch = 0;
+	result = texture->lpVtbl->LockRect(texture, level, &locked, 0, 0x800);
+	if (result < 0)
+	{
+#line 487 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("failed to lock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	if (!locked.pBits)
+	{
+#line 494 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Locked surface, but got a NULL pointer..... odd....");
+	}
+	*data = locked.pBits;
+	*pitch = locked.Pitch;
+	return 1;
+}
+
+// FUNCTION: 0x4125f0
+int unlock_d3d_texture(D3D_TEXTURE *texture, int level)
+{
+	long result = texture->lpVtbl->UnlockRect(texture, level);
+
+	if (result < 0)
+	{
+#line 519 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to unlock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	return 1;
+}
+
+// FUNCTION: 0x412640
+int lock_d3d_surface(D3D_SURFACE *surface, unsigned char **data, int *pitch)
+{
+	D3DLOCKED_RECT locked;
+	long result;
+
+	if (!surface)
+	{
+		if (!d3d.front_buffer)
+			return 0;
+		result = d3d.device->lpVtbl->GetFrontBufferData(d3d.device, 0, d3d.front_buffer);
+		if (result < 0)
+		{
+#line 555 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Unable to get front buffer", get_dx_error_name(result));
+		}
+		surface = d3d.front_buffer;
+	}
+	*data = 0;
+	*pitch = 0;
+	result = surface->lpVtbl->LockRect(surface, &locked, 0, 0x8800);
+	if (result < 0)
+	{
+#line 572 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("failed to lock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	if (!locked.pBits)
+	{
+#line 579 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Locked surface, but got a NULL pointer..... odd....");
+	}
+	*data = locked.pBits;
+	*pitch = locked.Pitch;
+	return 1;
+}
+
+// FUNCTION: 0x412740
+int unlock_d3d_surface(D3D_SURFACE *surface)
+{
+	long result;
+
+	if (!surface)
+	{
+		if (!d3d.front_buffer)
+			return 0;
+		surface = d3d.front_buffer;
+	}
+	result = surface->lpVtbl->UnlockRect(surface);
+	if (result < 0)
+	{
+#line 615 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to unlock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	return 1;
+}
+
+// FUNCTION: 0x4127a0
+int lock_d3d_cube_texture(D3D_CUBE_TEXTURE *texture, int face, unsigned char **data, int *pitch)
+{
+	D3DLOCKED_RECT locked;
+	long result;
+
+	*data = 0;
+	*pitch = 0;
+	result = texture->lpVtbl->LockRect(texture, face, 0, &locked, 0, 0);
+	if (result < 0)
+	{
+#line 646 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("failed to lock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	if (!locked.pBits)
+	{
+#line 653 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Locked surface, but got a NULL pointer..... odd....");
+	}
+	*data = locked.pBits;
+	*pitch = locked.Pitch;
+	return 1;
+}
+
+// FUNCTION: 0x412840
+int unlock_d3d_cube_texture(D3D_CUBE_TEXTURE *texture, int face)
+{
+	long result = texture->lpVtbl->UnlockRect(texture, face, 0);
+
+	if (result < 0)
+	{
+#line 679 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to unlock surface: %s", get_dx_error_name(result));
+		return 0;
+	}
+	return 1;
+}
+
+// FUNCTION: 0x412890
+int flip_screen(void)
+{
+	flip_screen_colour(0, 0, 0, sys_col_white);
+	return 1;
+}
+
+#define DRAW_BORDER(x1, y1, x2, y2)	\
+	polygon[0].i = x1;	\
+	polygon[0].j = y1;	\
+	polygon[1].i = x2;	\
+	polygon[1].j = y1;	\
+	polygon[2].i = x2;	\
+	polygon[2].j = y2;	\
+	polygon[3].i = x1;	\
+	polygon[3].j = y2;	\
+	draw_flat_polygon(polygon, *(unsigned long *)&border, *(unsigned long *)&specular);
+
+// FUNCTION: 0x4128b0
+int flip_screen_colour(int a, int b, int c, RGB_COLOUR colour)
+{
+	unsigned long cull_mode;
+	long result;
+
+	if (draw_screen_border && begin_d3d_scene())
+	{
+		VERTEX polygon[4];
+		RGB_COLOUR border;
+		RGB_COLOUR specular;
+
+		set_d3d_alpha_fog_zbuffer(1, 0, 0, 0);
+		set_d3d_flat_shading();
+		border.r = 0xff;
+		border.g = 0;
+		border.b = 0xff;
+		border.a = 0x80;
+		specular.r = 0;
+		specular.g = 0;
+		specular.b = 0;
+		specular.a = 0xff;
+		polygon[0].z = 10.0f;
+		polygon[1].z = 10.0f;
+		polygon[2].z = 10.0f;
+		polygon[3].z = 10.0f;
+		polygon[0].q = 0.1f;
+		polygon[1].q = 0.1f;
+		polygon[2].q = 0.1f;
+		polygon[3].q = 0.1f;
+		polygon[0].next_vertex = &polygon[1];
+		polygon[1].next_vertex = &polygon[2];
+		polygon[2].next_vertex = &polygon[3];
+		polygon[3].next_vertex = 0;
+		DRAW_BORDER(0.0f, 0.0f, application_video_width, application_video_height * 0.075f)
+		DRAW_BORDER(0.0f, application_video_height - application_video_height * 0.075f, application_video_width, application_video_height)
+		DRAW_BORDER(0.0f, application_video_height * 0.075f, application_video_width * 0.05f, application_video_height - application_video_height * 0.075f)
+		DRAW_BORDER(application_video_width - application_video_width * 0.05f, application_video_height * 0.075f, application_video_width, application_video_height - application_video_height * 0.075f)
+		end_d3d_scene();
+	}
+	if (!d3d.object)
+		return 0;
+	swap_d3d_triangle_slot_priorities();
+	end_d3d_statistics(2);
+	begin_d3d_statistics(2);
+	if (!d3d_device_ready)
+	{
+		wait_for_d3d_device();
+		return 0;
+	}
+	if (d3d.target_texture)
+	{
+		float u;
+		RGB_COLOUR specular;
+		float v;
+		VERTEX polygon[4];
+		float width;
+		float height;
+
+		if (d3d.odd_sized_textures)
+		{
+			u = 1.0f;
+			v = 1.0f;
+		}
+		else
+		{
+			width = roundup_pow2(application_video_width);
+			u = application_video_width / width;
+			height = roundup_pow2(application_video_height);
+			v = application_video_height / height;
+		}
+		if (!set_d3d_render_target(d3d.back_buffer, d3d.zbuffer))
+			return 0;
+		if (d3d.device->lpVtbl->BeginScene(d3d.device) < 0)
+		{
+			d3d.device->lpVtbl->EndScene(d3d.device);
+			return 0;
+		}
+		d3d_scene_begun = 1;
+		set_d3d_alpha_fog_zbuffer(0, 0, 0, 0);
+		specular.r = 0;
+		specular.g = 0;
+		specular.b = 0;
+		specular.a = 0xff;
+		width = application_video_width / render_scale;
+		height = application_video_height / render_scale;
+		polygon[0].i = -0.5f;
+		polygon[0].j = -0.5f;
+		polygon[0].z = 10.0f;
+		polygon[0].q = 0.1f;
+		polygon[0].u = 0.0f;
+		polygon[0].v = 0.0f;
+		polygon[0].next_vertex = &polygon[1];
+		polygon[1].i = width + -0.5f;
+		polygon[1].j = -0.5f;
+		polygon[1].z = 10.0f;
+		polygon[1].q = 0.1f;
+		polygon[1].u = u;
+		polygon[1].v = 0.0f;
+		polygon[1].next_vertex = &polygon[2];
+		polygon[2].i = polygon[1].i;
+		polygon[2].j = height + -0.5f;
+		polygon[2].z = 10.0f;
+		polygon[2].q = 0.1f;
+		polygon[2].u = u;
+		polygon[2].v = v;
+		polygon[2].next_vertex = &polygon[3];
+		polygon[3].i = -0.5f;
+		polygon[3].j = polygon[2].j;
+		polygon[3].z = 10.0f;
+		polygon[3].q = 0.1f;
+		polygon[3].u = 0.0f;
+		polygon[3].v = v;
+		polygon[3].next_vertex = 0;
+		set_d3d_texture(0, get_screen_target_texture());
+		set_d3d_render_state_without_flush(9, 1);
+		cull_mode = get_d3d_render_state(8);
+		set_d3d_render_state_without_flush(8, 3);
+		set_d3d_texture_stage_state_without_flush(0, 1, 4);
+		set_d3d_texture_stage_state_without_flush(1, 1, 1);
+		set_d3d_sampler_state_without_flush(0, 1, 3);
+		set_d3d_sampler_state_without_flush(0, 2, 3);
+		set_d3d_sampler_state_without_flush(0, 7, 0);
+		set_d3d_sampler_state_without_flush(0, 6, render_scale);		/* point, or linear to average the four pixels */
+		set_d3d_sampler_state_without_flush(0, 5, render_scale);
+		set_d3d_render_state_without_flush(137, 0);
+		set_d3d_render_state_without_flush(148, 1);
+		draw_textured_flat_polygon(polygon, *(unsigned long *)&colour, *(unsigned long *)&specular);
+		flush_current_triangle_slot();
+		set_d3d_render_state_without_flush(8, cull_mode);
+		if (d3d.device->lpVtbl->EndScene(d3d.device) < 0)
+			return 0;
+		d3d_scene_begun = 0;
+		if (!set_d3d_render_target(d3d.target, d3d.target_zbuffer))
+			return 0;
+	}
+	if (d3d.device->lpVtbl->BeginScene(d3d.device) >= 0)
+	{
+		d3d_scene_begun = 1;
+		synchronise_with_gpu();
+		d3d.device->lpVtbl->EndScene(d3d.device);
+		d3d_scene_begun = 0;
+	}
+	Sleep(0);
+	result = d3d.device->lpVtbl->Present(d3d.device, 0, 0, d3d_window, 0);
+	if (result < 0)
+	{
+		if (result == D3DERR_DEVICELOST)
+		{
+			d3d_device_ready = 0;
+			recreate_render_target = 0;
+			SetCursor(0);
+			initialise_d3d_state();
+			release_screen_surfaces();
+			d3d.device_lost = 1;
+			if (device_lost_function)
+				device_lost_function();
+		}
+		return 0;
+	}
+	return 1;
+}
+
+// FUNCTION: 0x412f10
+void release_screen_surfaces(void)
+{
+	if (d3d.back_buffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.back_buffer);
+		d3d.back_buffer = 0;
+	}
+	if (d3d.zbuffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.zbuffer);
+		d3d.zbuffer = 0;
+	}
+	if (d3d.target)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target);
+		d3d.target = 0;
+		recreate_render_target = 1;
+	}
+	if (d3d.target_surface)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target_surface);
+		d3d.target_surface = 0;
+	}
+	if (d3d.target_zbuffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target_zbuffer);
+		d3d.target_zbuffer = 0;
+	}
+	if (d3d.target_texture)
+	{
+		release_d3d_texture((struct D3D_TEXTURE *)d3d.target_texture);
+		d3d.target_texture = 0;
+	}
+	if (d3d.front_buffer)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.front_buffer);
+		d3d.front_buffer = 0;
+	}
+	release_render_target_screens();
+	call_device_functions(1);
+}
+
+// FUNCTION: 0x412fe0
+void restore_screen_surfaces(void)
+{
+	restore_render_target_screens();
+	get_screen_surfaces();
+	call_device_functions(0);
+	if (recreate_render_target)
+	{
+		create_screen_target();
+		recreate_render_target = 0;
+	}
+}
+
+// FUNCTION: 0x413010
+int get_display_format(void)
+{
+	int mode = selected_display_mode;
+
+	return display_modes[mode].Format;
+}
+
+// FUNCTION: 0x413030
+int create_d3d_device(LPARAM arg)
+{
+	int flags;
+	long result;
+
+	if (d3d.shaders && d3d.hardware_transform)
+	{
+		switch (get_renderer_type())
+		{
+			case 1:
+			case 2:
+				d3d.software_vertex_processing = 0;
+				d3d.mixed_vertex_processing = 1;
+				flags = 0x86;
+				break;
+			default:
+				d3d.software_vertex_processing = 0;
+				flags = 0x46;
+				break;
+		}
+	}
+	else if (d3d.shaders || d3d.hardware_transform)
+	{
+		d3d.software_vertex_processing = 0;
+		d3d.mixed_vertex_processing = 1;
+		flags = 0x86;
+	}
+	else
+	{
+		flags = 0x26;
+		d3d.software_vertex_processing = 1;
+	}
+	result = d3d.object->lpVtbl->CreateDevice(d3d.object, application_settings.display_adapter, 1, main_window, flags, &present_parameters, &d3d.device);
+	if (result < 0)
+		return result;
+	return result;
+}
+
+// FUNCTION: 0x413100
+int test_d3d_device(LPARAM arg)
+{
+	return d3d.device->lpVtbl->TestCooperativeLevel(d3d.device);
+}
+
+// FUNCTION: 0x413110
+void wait_for_d3d_device(void)
+{
+	long result;
+
+	while ((result = call_in_main_thread(test_d3d_device, 0)) != D3DERR_DEVICENOTRESET)
+	{
+		if (close_requested)
+			exit_application();
+		Sleep(250);
+	}
+
+	if (result == D3DERR_DEVICENOTRESET)
+	{
+		result = call_in_main_thread(reset_d3d_device, 0);
+		if (result < 0)
+		{
+#line 1410 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Unable to reset 3d device: %s", get_dx_error_name(result));
+		}
+		else
+		{
+			d3d_device_ready = 1;
+			initialise_d3d_state();
+			restore_screen_surfaces();
+			if (device_restored_function)
+				device_restored_function();
+			d3d.device_lost = 0;
+		}
+	}
+}
+
+// FUNCTION: 0x4131c0
+int reset_d3d_device(LPARAM arg)
+{
+	return d3d.device->lpVtbl->Reset(d3d.device, &present_parameters);
+}
+
+// FUNCTION: 0x4131e0
+void get_screen_surfaces(void)
+{
+	D3DSURFACE_DESC description;
+
+	if (get_d3d_back_buffer(0, 0, &d3d.back_buffer))
+		d3d.back_buffer->lpVtbl->GetDesc(d3d.back_buffer, &description);
+	d3d.device->lpVtbl->GetDepthStencilSurface(d3d.device, &d3d.zbuffer);
+}
+
+void get_desktop_size(int *width, int *height)
+{
+	RECT rect;
+
+	GetWindowRect(GetDesktopWindow(), &rect);
+	*width = rect.right - rect.left;
+	*height = rect.bottom - rect.top;
+}
+
+static void set_window_for_display_mode(int width, int height, unsigned int window_status)
+{
+	RECT rect;
+	RECT work;
+	long style = GetWindowLongA(main_window, -16);
+
+	style &= 0x7f39ffff;
+	style |= window_status == DISPLAY_WINDOWED ? 0xc60000 : 0x80000000;
+	SetWindowLongA(main_window, -16, style);
+	if (window_status == DISPLAY_FULLSCREEN)
+		return;
+	if (window_status == DISPLAY_BORDERLESS)
+	{
+		get_desktop_size(&width, &height);
+		SetWindowPos(main_window, (HWND)-2, 0, 0, width, height, 0x30);
+		return;
+	}
+	rect.top = 0;
+	rect.left = 0;
+	rect.bottom = height;
+	rect.right = width;
+	AdjustWindowRectEx(&rect, GetWindowLongA(main_window, -16), GetMenu(main_window) != 0, GetWindowLongA(main_window, -20));
+	SetWindowPos(main_window, 0, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 0x36);
+	SetWindowPos(main_window, (HWND)-2, 0, 0, 0, 0, 0x13);
+	SystemParametersInfoA(0x30, 0, &work, 0);
+	GetWindowRect(main_window, &rect);
+	if (rect.left < work.left)
+		rect.left = work.left;
+	if (rect.top < work.top)
+		rect.top = work.top;
+	SetWindowPos(main_window, 0, rect.left, rect.top, 0, 0, 0x15);
+}
+
+int is_display_resolution_available(int width, int height, int number_of_bits)
+{
+	int loop;
+
+	for (loop = 0; loop < number_of_modes; loop++)
+	{
+		if (display_modes[loop].Width == width && display_modes[loop].Height == height
+			&& get_d3d_format_number_of_bits(display_modes[loop].Format) == number_of_bits)
+			return 1;
+	}
+
+	return 0;
+}
+
+/* The next larger (direction 1) or smaller (-1) resolution of the monitor, going round at the end. */
+void get_next_display_resolution(int *width, int *height, int direction)
+{
+	int current = *width << 16 | *height;
+	int next = 0;
+	int round = 0;
+	int loop;
+
+	for (loop = 0; loop < number_of_modes; loop++)
+	{
+		int size = display_modes[loop].Width << 16 | display_modes[loop].Height;
+
+		if (display_modes[loop].Width < 640 || display_modes[loop].Height < 480 || display_modes[loop].Width < display_modes[loop].Height)
+			continue;
+		if ((size - current) * direction > 0 && (!next || (size - next) * direction < 0))
+			next = size;
+		if (!round || (size - round) * direction < 0)
+			round = size;
+	}
+
+	if (!next)
+		next = round;
+	if (!next)
+		return;
+	*width = next >> 16;
+	*height = next & 0xffff;
+}
+
+/* Fills in the present parameters for a display mode. */
+static int prepare_display_mode(int width, int height, int number_of_bits, unsigned int window_status)
+{
+	long result;
+	D3DDISPLAYMODE mode;
+	int found;
+	unsigned int lowest;
+	int windowed;
+	unsigned int highest;
+	int loop;
+	D3DDISPLAYMODE *current;
+
+	switch (window_status)
+	{
+		case DISPLAY_WINDOWED:
+		case DISPLAY_BORDERLESS:
+			windowed = 1;
+			break;
+		case DISPLAY_FULLSCREEN:
+			windowed = 0;
+			break;
+		default:
+#line 1528 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Unknown window status passed to set_display_resolution");
+			break;
+	}
+
+	render_scale = 1;
+	if (application_settings.antialiasing == ANTIALIASING_SUPERSAMPLING && number_of_bits > 16 && d3d.colour_write
+		&& width * 2 <= d3d.maximum_texture_width && height * 2 <= d3d.maximum_texture_height)
+	{
+		switch (get_renderer_type())
+		{
+			case 3:
+			case 4:
+				render_scale = 2;
+				break;
+		}
+	}
+	application_video_height = height * render_scale;
+	application_video_width = width * render_scale;
+	display_colour_depth = number_of_bits;
+	d3d.windowed = windowed;
+	set_ui_viewport(0.0f, 0.0f, (unsigned int)application_video_width - 0.001f, (unsigned int)application_video_height - 0.001f);
+	result = d3d.object->lpVtbl->GetAdapterDisplayMode(d3d.object, 0, &mode);
+	if (result < 0)
+	{
+#line 1634 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to get displaymode of windows: %s", get_dx_error_name(result));
+		return 0;
+	}
+	lowest = -1;
+	highest = -1;
+	if (windowed)
+	{
+		found = 0;
+
+		for (loop = 0; loop < number_of_modes; loop++)
+		{
+			if (display_modes[loop].Format == mode.Format)
+			{
+				found = 1;
+				selected_display_mode = loop;
+				break;
+			}
+		}
+
+		if (found)
+		{
+			number_of_bits = get_d3d_format_number_of_bits(mode.Format);
+			if (!number_of_bits)
+				found = 0;
+		}
+		display_colour_depth = number_of_bits;
+	}
+	else
+	{
+		found = 0;
+
+		for (loop = 0; loop < number_of_modes; loop++)
+		{
+			if (display_modes[loop].Width == width && display_modes[loop].Height == height
+				&& get_d3d_format_number_of_bits(display_modes[loop].Format) == number_of_bits)
+			{
+				selected_display_mode = loop;
+				found = 1;
+				if (lowest == -1 || (lowest != -1 && lowest > display_modes[loop].RefreshRate))
+					lowest = display_modes[loop].RefreshRate;
+				if (highest == -1 || (highest != -1 && highest < display_modes[loop].RefreshRate))
+					highest = display_modes[loop].RefreshRate;
+			}
+		}
+	}
+	if (!found)
+	{
+#line 1704 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to set display mode");
+		return 0;
+	}
+	current = &display_modes[selected_display_mode];
+	d3d.back_buffer = 0;
+	d3d.zbuffer = 0;
+	d3d.front_buffer = 0;
+	d3d.adapter_format = current->Format;
+	d3d.back_buffer_format = d3d.adapter_format;
+	d3d.target = 0;
+	d3d.target_zbuffer = 0;
+	d3d.target_texture = 0;
+	d3d.target_surface = 0;
+	d3d.back_buffer_alpha = 0;
+	d3d.number_of_bits = get_d3d_format_number_of_bits(d3d.adapter_format);
+	if (d3d.colour_write)
+	{
+		if ((windowed && d3d.destination_alpha) || (!windowed && d3d.windowed_alpha))
+		{
+			if (number_of_bits > 16)
+			{
+				d3d.back_buffer_alpha = 1;
+				d3d.back_buffer_format = D3DFMT_A8R8G8B8;
+			}
+		}
+	}
+	present_parameters.BackBufferWidth = width;
+	present_parameters.BackBufferHeight = height;
+	present_parameters.BackBufferFormat = d3d.back_buffer_format;
+	present_parameters.BackBufferCount = 1;
+	present_parameters.MultiSampleType = 0;
+	if (windowed)
+	{
+		present_parameters.SwapEffect = 2;
+		present_parameters.PresentationInterval = 0x80000000;
+	}
+	else
+	{
+		present_parameters.SwapEffect = !d3d.x_a8 + 1;
+		present_parameters.PresentationInterval = 1;
+	}
+	present_parameters.hDeviceWindow = main_window;
+	present_parameters.Windowed = windowed;
+	present_parameters.EnableAutoDepthStencil = 1;
+	present_parameters.AutoDepthStencilFormat = D3DFMT_D16;
+	present_parameters.FullScreen_RefreshRateInHz = windowed ? 0 : highest;
+	present_parameters.Flags = 0;
+	refresh_rate = windowed ? mode.RefreshRate : highest;
+	return 1;
+}
+
+// FUNCTION: 0x413230
+int set_display_resolution(int width, int height, int number_of_bits, unsigned int window_status)
+{
+	long result;
+
+	set_window_for_display_mode(width, height, window_status);
+	if (!prepare_display_mode(width, height, number_of_bits, window_status))
+		return 0;
+	result = call_in_main_thread(create_d3d_device, 0);
+	if (result < 0)
+	{
+#line 1784 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Unable to create the device: %s", get_dx_error_name(result));
+		return 0;
+	}
+	check_d3d_formats();
+	set_gamma_ramp();
+	get_screen_surfaces();
+	clear_render_target(sys_col_black);
+	if (d3d.number_of_bits > 16 && d3d.colour_write)
+	{
+		switch (get_renderer_type())
+		{
+			case 3:
+			case 4:
+				d3d.target_texture = 0;
+				d3d.target = 0;
+				d3d.target_zbuffer = 0;
+				create_screen_target();
+				break;
+		}
+	}
+	d3d.device_lost = 0;
+	create_synchronise_surfaces();
+	add_device_functions(release_synchronise_surfaces, create_synchronise_surfaces);
+	initialise_vertex_shaders();
+	initialise_pixel_shaders();
+	return 1;
+}
+
+static int reset_display_mode(int width, int height, int number_of_bits, unsigned int window_status)
+{
+	if (window_status == DISPLAY_FULLSCREEN)
+		set_window_for_display_mode(width, height, window_status);
+	if (!prepare_display_mode(width, height, number_of_bits, window_status))
+		return 0;
+	if (call_in_main_thread(reset_d3d_device, 0) < 0)
+		return 0;
+	if (window_status != DISPLAY_FULLSCREEN)
+		set_window_for_display_mode(width, height, window_status);	/* now that the desktop has its own size again */
+	return 1;
+}
+
+/* Changes the display mode while the game runs, between two frames. Goes back to the old one if the new one doesn't work. */
+int change_display_resolution(int width, int height, int number_of_bits, unsigned int window_status)
+{
+	int old_width = application_settings.width;
+	int old_height = application_settings.height;
+	int changed;
+
+	recreate_render_target = 0;
+	release_screen_surfaces();
+	changed = reset_display_mode(width, height, number_of_bits, window_status);
+	if (!changed && !reset_display_mode(old_width, old_height, number_of_bits, application_settings.window_status))
+	{
+		d3d_device_ready = 0;		/* flip_screen_colour goes on trying */
+		d3d.device_lost = 1;
+		return 0;
+	}
+	initialise_d3d_state();
+	set_gamma_ramp();
+	restore_screen_surfaces();
+	return changed;
+}
+
+/* Adds the depth buffer to the target texture, and with multisampling the surface that is drawn to instead of the texture. */
+static int create_multisampled_target(int width, int height, int format, int zbuffer_format)
+{
+	int samples = 1;
+
+	if (application_settings.antialiasing != ANTIALIASING_SUPERSAMPLING)
+		samples <<= application_settings.antialiasing;
+
+	/* fewer if the graphics card can't do that many */
+	for (; samples > 1; samples /= 2)
+	{
+		struct D3D_SURFACE *surface;
+
+		if (!create_d3d_render_target(width, height, format, samples, 0, &surface))
+			continue;
+		if (create_d3d_zbuffer(width, height, zbuffer_format, samples, &d3d.target_zbuffer))
+		{
+			d3d.target_surface = d3d.target;
+			d3d.target_samples = samples;
+			d3d.target = surface;
+			return 1;
+		}
+		release_d3d_surface((struct D3D_TEXTURE *)surface);
+	}
+
+	return create_d3d_zbuffer(width, height, zbuffer_format, 0, &d3d.target_zbuffer);
+}
+
+// FUNCTION: 0x413830
+void create_screen_target(void)
+{
+	int width;
+	int height;
+	int zbuffer_format;
+	int created;
+	int format;
+
+	if (d3d.odd_sized_textures)
+	{
+		width = application_video_width;
+		height = application_video_height;
+	}
+	else
+	{
+		width = roundup_pow2(application_video_width);
+		height = roundup_pow2(application_video_height);
+	}
+	created = 0;
+	zbuffer_format = D3DFMT_D16;
+	format = D3DFMT_R5G6B5;
+	if (d3d.number_of_bits > 16)
+	{
+		zbuffer_format = D3DFMT_D24S8;
+		format = D3DFMT_A8R8G8B8;
+	}
+	if (create_d3d_texture(width, height, 1, 1, format, 0, &d3d.target_texture)
+		&& d3d.target_texture->lpVtbl->GetSurfaceLevel(d3d.target_texture, 0, &d3d.target) >= 0
+		&& create_multisampled_target(width, height, format, zbuffer_format))
+		created = 1;
+	if ((created && !set_d3d_render_target(d3d.target, d3d.target_zbuffer)) || !created)
+	{
+		if (d3d.target_zbuffer)
+		{
+			release_d3d_surface((struct D3D_TEXTURE *)d3d.target_zbuffer);
+			d3d.target_zbuffer = 0;
+		}
+		if (d3d.target)
+		{
+			release_d3d_surface((struct D3D_TEXTURE *)d3d.target);
+			d3d.target = 0;
+		}
+		if (d3d.target_surface)
+		{
+			release_d3d_surface((struct D3D_TEXTURE *)d3d.target_surface);
+			d3d.target_surface = 0;
+		}
+		if (d3d.target_texture)
+		{
+			release_d3d_texture((struct D3D_TEXTURE *)d3d.target_texture);
+			d3d.target_texture = 0;
+		}
+		d3d.destination_alpha = 0;
+		d3d.windowed_alpha = 0;
+		d3d.colour_write = 0;
+		d3d.alpha_flip = 0;
+	}
+	else
+	{
+		d3d.back_buffer_format = format;
+		if (d3d.number_of_bits > 16)
+			d3d.back_buffer_alpha = 1;
+		else
+			d3d.back_buffer_alpha = 0;
+	}
+}
+
+// FUNCTION: 0x4139e0
+void release_screen_target(void)
+{
+	if (d3d.target)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target);
+		d3d.target = 0;
+	}
+	if (d3d.target_surface)
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)d3d.target_surface);
+		d3d.target_surface = 0;
+	}
+	if (d3d.target_texture)
+	{
+		release_d3d_texture((struct D3D_TEXTURE *)d3d.target_texture);
+		d3d.target_texture = 0;
+	}
+}
+
+/* The picture so far, as a texture. */
+D3D_TEXTURE *get_screen_target_texture(void)
+{
+	if (d3d.target_surface)
+	{
+		flush_current_triangle_slot();
+		flush_current_point_slot();
+		flush_current_line_slot();
+		d3d.device->lpVtbl->StretchRect(d3d.device, d3d.target, 0, d3d.target_surface, 0, 0);
+	}
+	return d3d.target_texture;
+}
+
+// FUNCTION: 0x413a30
+int get_display_refresh_rate(void)
+{
+	return refresh_rate;
+}
+
+// FUNCTION: 0x413a40
+void set_gamma_ramp(void)
+{
+	int loop;
+
+	for (loop = 0; loop < 256; loop++)
+	{
+		int value = pow(loop / 255.0, 1.0 / 1.2222222) * 255.0;
+
+		value |= value << 8;
+		gamma_ramp[0][loop] = value;
+		gamma_ramp[1][loop] = value;
+		gamma_ramp[2][loop] = value;
+	}
+
+	d3d.device->lpVtbl->SetGammaRamp(d3d.device, 0, 0, gamma_ramp);
+}
+
+// FUNCTION: 0x413ad0
+D3D_SURFACE *create_d3d_surface(int width, int height, int flag)
+{
+	D3D_SURFACE *surface;
+
+	if (d3d.device->lpVtbl->CreateOffscreenPlainSurface(d3d.device, width, height, texture_formats[4], 3, &surface, 0) < 0)
+		return 0;
+	return surface;
+}
+
+// FUNCTION: 0x413b10
+int free_d3d_surface(void *surface)
+{
+	return release_d3d_surface(surface) != 0;
+}
+
+// FUNCTION: 0x413b20
+void add_device_functions(void (*lost_function)(void), void (*restore_function)(void))
+{
+	int loop;
+
+	for (loop = 0; loop < number_of_device_functions; loop++)
+	{
+		if ((lost_function == device_callback_functions[loop].lost_function && lost_function)
+			|| (restore_function == device_callback_functions[loop].restore_function && restore_function))
+		{
+#line 2126 "\modules5\graphics\pc\dirdraw.c"
+			set_error_location(__FILE__, __LINE__, 0);
+			error_printf("Registering same function for focus loss/gain twice");
+			return;
+		}
+	}
+
+	device_callback_functions[number_of_device_functions].lost_function = lost_function;
+	device_callback_functions[number_of_device_functions].restore_function = restore_function;
+	number_of_device_functions++;
+}
+
+// FUNCTION: 0x413ba0
+void call_device_functions(int lost)
+{
+	int loop;
+
+	for (loop = 0; loop < number_of_device_functions; loop++)
+	{
+		if (lost)
+		{
+			if (device_callback_functions[loop].lost_function)
+				device_callback_functions[loop].lost_function();
+		}
+		else
+		{
+			if (device_callback_functions[loop].restore_function)
+				device_callback_functions[loop].restore_function();
+		}
+	}
+}
+
+// FUNCTION: 0x413bf0
+void set_device_lost_function(void (*function)(void))
+{
+	device_lost_function = function;
+}
+
+// FUNCTION: 0x413c00
+void set_device_restored_function(void (*function)(void))
+{
+	device_restored_function = function;
+}
+
+// FUNCTION: 0x413c10
+char *get_d3d_format_type_name(int format)
+{
+	int i;
+
+	for (i = 0; display_format_names[i].format; i++)
+		if (format == display_format_names[i].format)
+			return display_format_names[i].name;
+
+	return display_format_names[i].name;
+}
+
+// FUNCTION: 0x413c40
+void create_synchronise_surfaces(void)
+{
+	if (d3d.no_gpu_sync)
+		return;
+	if (!create_d3d_render_target(16, 16, d3d.back_buffer_format, 0, 1, &synchronise_surfaces[0]))
+	{
+		synchronise_surfaces[0] = 0;
+		synchronise_surfaces[1] = 0;
+		return;
+	}
+	if (!create_d3d_render_target(16, 16, d3d.back_buffer_format, 0, 1, &synchronise_surfaces[1]))
+	{
+		synchronise_surfaces[0] = 0;
+		synchronise_surfaces[1] = 0;
+	}
+}
+
+// FUNCTION: 0x413cb0
+void release_synchronise_surfaces(void)
+{
+	if (d3d.no_gpu_sync)
+		return;
+	if (synchronise_surfaces[0])
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)synchronise_surfaces[0]);
+		synchronise_surfaces[0] = 0;
+	}
+	if (synchronise_surfaces[1])
+	{
+		release_d3d_surface((struct D3D_TEXTURE *)synchronise_surfaces[1]);
+		synchronise_surfaces[1] = 0;
+	}
+}
+
+// FUNCTION: 0x413d10
+void synchronise_with_gpu(void)
+{
+	VERTEX polygon[3];
+	RGB_COLOUR colour;
+	D3DLOCKED_RECT locked;
+	RGB_COLOUR specular;
+	long result;
+	int index;
+
+	if (d3d.no_gpu_sync || !synchronise_surfaces[0] || !synchronise_surfaces[1])
+		return;
+	colour.r = 0xff;
+	colour.g = 0xff;
+	colour.b = 0xff;
+	colour.a = 0xff;
+	specular.r = 0xff;
+	specular.g = 0xff;
+	specular.b = 0xff;
+	specular.a = 0xff;
+	polygon[0].i = 0.0f;
+	polygon[0].j = 0.0f;
+	polygon[0].next_vertex = &polygon[1];
+	polygon[1].i = 32.0f;
+	polygon[1].j = 0.0f;
+	polygon[1].next_vertex = &polygon[2];
+	polygon[2].i = 32.0f;
+	polygon[2].j = 32.0f;
+	polygon[2].next_vertex = 0;
+	index = synchronise_index;
+	if (!set_d3d_render_target(synchronise_surfaces[index], 0))
+		return;
+	draw_flat_polygon(polygon, *(unsigned long *)&colour, *(unsigned long *)&specular);
+	flush_current_triangle_slot();
+	if (synchronise_surfaces[1 - synchronise_index]->lpVtbl->LockRect(synchronise_surfaces[1 - synchronise_index], &locked, 0, 0) < 0)
+		return;
+	result = synchronise_surfaces[1 - synchronise_index]->lpVtbl->UnlockRect(synchronise_surfaces[1 - synchronise_index]);
+	if (result < 0)
+	{
+#line 2384 "\modules5\graphics\pc\dirdraw.c"
+		set_error_location(__FILE__, __LINE__, 0);
+		error_printf("Failed to unlock surface when attempting to synchronise with the GPU (0x%lx)", result);
+	}
+	if (d3d.target)
+	{
+		if (!set_d3d_render_target(d3d.target, d3d.target_zbuffer))
+			return;
+	}
+	else
+	{
+		if (!set_d3d_render_target(d3d.back_buffer, d3d.zbuffer))
+			return;
+	}
+	synchronise_index = 1 - synchronise_index;
+}
+
+// FUNCTION: 0x413e80
+void show_screen_border(void)
+{
+	draw_screen_border = 1;
+}
+
+// FUNCTION: 0x413e90
+void hide_screen_border(void)
+{
+	draw_screen_border = 0;
+}

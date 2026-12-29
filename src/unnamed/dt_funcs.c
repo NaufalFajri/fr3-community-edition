@@ -1,0 +1,15 @@
+/* Object 402: small function(s) at 0x4e3d30; original names and file unknown (names are addresses). */
+
+#include <entity.h>
+#include <overload.h>
+#include <overlist.h>
+
+// FUNCTION: 0x4e3d30
+void overload_director_functions(void)
+{
+	overload_mobile_functions(ENTITY_TYPE_DIRECTOR);
+	overload_director_create_functions();
+	overload_director_destroy_functions();
+	overload_director_list_functions();
+	overload_director_update_functions();
+}

@@ -1,0 +1,115 @@
+/* Object 274 (file name unknown): sets up the 3D car model a menu shows (\fr3\source\ui\ui_3d.c is its caller): the livery, and
+   which of the model's parts are visible. The object names are FR2's, ours are the func_ ones. Original range 0x4a6f70-0x4a727d. */
+
+#include <safestr.h>
+#include <obj3d.h>
+#include <inst3d.h>
+#include <3dsubobj.h>
+#include "../fr3/source/database/db_car.h"
+#include <3dobjid.h>
+#include <gd_funcs.h>
+#include <3dconstr.h>
+#include <obj505.h>
+
+#define NUMBER_OF_EXHAUSTS 4
+#define NUMBER_OF_WHEELS 4
+
+extern char *car_livery_type_names[];
+extern char *car_wheel_names[];
+
+void set_ui_car_sub_object_visible(OBJECT_3D_INSTANCE *instance, object_3d_id_number id, int visible);
+
+/* Gives the model the livery chosen for the car. */
+// FUNCTION: 0x4a6f70
+void set_ui_car_livery(int livery, DATABASE_CAR *car, OBJECT_3D_INSTANCE *instance)
+{
+	DATABASE_BODY *body = car->body;
+	int type = get_driver_profile_selected_car_livery(livery, car->car_id);
+	object_3d_id_number id = instance->scene_id;
+	object_3d_id_number livery_id = get_object_3d_livery_id_from_name(id, car_livery_type_names[type]);
+
+	if ((unsigned char)get_object_3d_scene_references_livery_id(id, livery_id))
+		set_object_3d_livery_id(instance, livery_id);
+	else
+		problem_log_printf("No livery %s for %s", car_livery_type_names[type], body->name);
+}
+
+/* Lights off, no exhausts, and the wheels standing still. */
+// FUNCTION: 0x4a6ff0
+void set_ui_car_sub_objects(OBJECT_3D_INSTANCE *instance, object_3d_id_number id)
+{
+	char name[32];
+	int i;
+
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "HEADLIGHTS_ON"), 0);
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "HEADLIGHTS_OFF"), 1);
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "BRAKE_LIGHTS_ON"), 0);
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "BRAKE_LIGHTS_OFF"), 1);
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "REVERSE_LIGHTS_ON"), 0);
+	set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, "REVERSE_LIGHTS_OFF"), 1);
+
+	for (i = 0; i < NUMBER_OF_EXHAUSTS; i++)
+	{
+		safe_sprintf(name, sizeof(name), "LEFT_EXHAUST_%d", i + 1);
+		set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, name), 0);
+		safe_sprintf(name, sizeof(name), "RIGHT_EXHAUST_%d", i + 1);
+		set_ui_car_sub_object_visible(instance, get_object_3d_sub_object_id_from_name(id, name), 0);
+	}
+
+	for (i = 0; i < NUMBER_OF_WHEELS; i++)
+	{
+		object_3d_id_number wheel_id = get_object_3d_sub_object_id_from_name(id, car_wheel_names[i]);
+		int depth = 0;
+
+		if (OBJECT_3D_ID_VALID(wheel_id))
+		{
+			OBJECT_3D_SUB_OBJECT_SEARCH_DATA wheel_search;
+			OBJECT_3D_SUB_OBJECT_SEARCH_DATA search;
+
+			wheel_search.search_object = instance;
+			wheel_search.search_depth = depth;
+			wheel_search.sub_object_id = wheel_id;
+
+			while (find_object_3d_sub_object(&wheel_search) == SUB_OBJECT_SEARCH_RESULT_OBJECT_FOUND)
+			{
+				wheel_search.result_sub_object->intensity = 0.0f;
+				depth++;
+				wheel_search.search_object = instance;
+				wheel_search.search_depth = depth;
+				wheel_search.sub_object_id = wheel_id;
+				search.search_depth = 0;
+				search.sub_object_id = get_object_3d_sub_object_id_from_name(id, "WHEEL_STATIC");
+				if (find_object_3d_sub_object_from_sub_object(&wheel_search, &search) == SUB_OBJECT_SEARCH_RESULT_OBJECT_FOUND)
+					search.result_sub_object->visible = 1;
+				search.search_depth = 0;
+				search.sub_object_id = get_object_3d_sub_object_id_from_name(id, "WHEEL_MOVING");
+				if (find_object_3d_sub_object_from_sub_object(&wheel_search, &search) == SUB_OBJECT_SEARCH_RESULT_OBJECT_FOUND)
+					search.result_sub_object->visible = 0;
+			}
+		}
+	}
+}
+
+/* Shows or hides every copy of a part. */
+// FUNCTION: 0x4a7200
+void set_ui_car_sub_object_visible(OBJECT_3D_INSTANCE *instance, object_3d_id_number id, int visible)
+{
+	if (OBJECT_3D_ID_VALID(id))
+	{
+		OBJECT_3D_SUB_OBJECT_SEARCH_DATA search;
+		int depth = 0;
+
+		search.search_object = instance;
+		search.search_depth = depth;
+		search.sub_object_id = id;
+
+		while (find_object_3d_sub_object(&search) == SUB_OBJECT_SEARCH_RESULT_OBJECT_FOUND)
+		{
+			search.result_sub_object->visible = visible;
+			depth++;
+			search.search_object = instance;
+			search.search_depth = depth;
+			search.sub_object_id = id;
+		}
+	}
+}

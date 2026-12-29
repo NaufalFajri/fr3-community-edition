@@ -1,0 +1,615 @@
+/* \fr3\source\database\db_body.c - body database, read from cars\bodydata. Original range 0x51df00-0x51ee45.
+   Names and struct fields from FR2's db_body.c where it has them (DATABASE_BODY_STRUCT, PHYSICS_POINT_MASS,
+   PHYSICS_AEROFOIL, COLLISION_SPHERE_STRUCT); FR3 packs the struct differently and adds object 3d ids. */
+
+#include <math.h>
+#include <safemem.h>
+#include <gamepool.h>
+#include "database.h"
+#include "car_parts.h"
+#include <obj3d.h>
+#include <vector.h>
+#include <obj505.h>
+#include <vecmath.h>
+#include <3dvisib.h>
+#include <3dobjid.h>
+
+#pragma intrinsic(sqrt, fabs)
+
+#define BODY_MEMORY_POOL 8
+#define MAX_DATABASE_POINT_MASSES 1650
+#define MAX_DATABASE_SPHERES 660
+
+
+void destroy_body_database_element(void *body_data_ptr);
+void copy_body_data(DATABASE_BODY *current_body, DATABASE_BODY *inherit_body);
+void calculate_body_dimensions_from_collision_spheres(DATABASE_BODY *body_data);
+
+LINKED_LIST *new_body_database = NULL;
+int next_free_point_mass = 0;
+PHYSICS_POINT_MASS *database_point_mass = NULL;
+int next_free_sphere = 0;
+COLLISION_SPHERE *database_sphere = NULL;
+
+// FUNCTION: 0x51df00
+void initialise_body_database(void)
+{
+	TAG_MEMORY_FILE *file_ptr;
+	DATABASE_BODY *current_body;
+	int index;
+	int tag;
+	float x;
+	float y;
+	float z;
+	char inherit_name[DATABASE_NAME_LENGTH];
+	LINKED_LIST_ELEMENT *new_element;
+	char name[DATABASE_NAME_LENGTH];
+	PHYSICS_POINT_MASS *new_mass;
+	COLLISION_SPHERE *last_sphere;
+	COLLISION_SPHERE *new_sphere;
+
+	next_free_point_mass = 0;
+	database_point_mass = safe_malloc_aligned_memory(get_game_memory_pool(BODY_MEMORY_POOL),
+		MAX_DATABASE_POINT_MASSES * sizeof(PHYSICS_POINT_MASS), 0);
+	memset(database_point_mass, 0, MAX_DATABASE_POINT_MASSES * sizeof(PHYSICS_POINT_MASS));
+	next_free_sphere = 0;
+	database_sphere = safe_malloc_aligned_memory(get_game_memory_pool(BODY_MEMORY_POOL),
+		MAX_DATABASE_SPHERES * sizeof(COLLISION_SPHERE), 0);
+	memset(database_sphere, 0, MAX_DATABASE_SPHERES * sizeof(COLLISION_SPHERE));
+	new_body_database = create_linked_list("Body Database", sizeof(DATABASE_BODY), destroy_body_database_element,
+		0, 0, 0, 0);
+	index = 0;
+	current_body = NULL;
+	file_ptr = load_game_tag_memory_file(BODY_MEMORY_POOL, "cars\\bodydata", 0, application_file_tags,
+		NUMBER_OF_APPLICATION_FILE_TAGS);
+	if (file_ptr->file)
+	{
+		while (1)
+		{
+			tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+			switch (tag)
+			{
+				case FILE_TAG_AEROFOIL:
+				{
+					PHYSICS_AEROFOIL *new_aerofoil;
+					VECTOR across;
+					VECTOR down;
+					float left_height;
+					float right_height;
+					float width;
+					float depth;
+
+					new_aerofoil = safe_malloc_aligned_memory(get_game_memory_pool(BODY_MEMORY_POOL),
+						sizeof(PHYSICS_AEROFOIL), 0);
+					memset(new_aerofoil, 0, sizeof(PHYSICS_AEROFOIL));
+					tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+					new_aerofoil->type = get_next_file_enum(file_ptr, aerofoil_type_names, NUM_AEROFOIL_TYPES);
+					tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_aerofoil->tl_position.x = x;
+					new_aerofoil->tl_position.y = y;
+					new_aerofoil->tl_position.z = z;
+					new_aerofoil->tl_position.w = 0.0f;
+					new_aerofoil->original_tl_position = new_aerofoil->tl_position;
+					tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_aerofoil->tr_position.x = x;
+					new_aerofoil->tr_position.y = y;
+					new_aerofoil->tr_position.z = z;
+					new_aerofoil->tr_position.w = 0.0f;
+					new_aerofoil->original_tr_position = new_aerofoil->tr_position;
+					tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_aerofoil->br_position.x = x;
+					new_aerofoil->br_position.y = y;
+					new_aerofoil->br_position.z = z;
+					new_aerofoil->br_position.w = 0.0f;
+					tag = get_next_file_tag(file_ptr, FILE_TAG_APPLICATION_DATABASE);
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_aerofoil->bl_position.x = x;
+					new_aerofoil->bl_position.y = y;
+					new_aerofoil->bl_position.z = z;
+					new_aerofoil->bl_position.w = 0.0f;
+					across.x = new_aerofoil->tr_position.x - new_aerofoil->tl_position.x;
+					across.y = new_aerofoil->tr_position.y - new_aerofoil->tl_position.y;
+					across.z = new_aerofoil->tr_position.z - new_aerofoil->tl_position.z;
+					across.w = new_aerofoil->tr_position.w - new_aerofoil->tl_position.w;
+					vector_xyz_normalise_function(&across, &across);
+					down.x = new_aerofoil->bl_position.x - new_aerofoil->tl_position.x;
+					down.y = new_aerofoil->bl_position.y - new_aerofoil->tl_position.y;
+					down.z = new_aerofoil->bl_position.z - new_aerofoil->tl_position.z;
+					down.w = new_aerofoil->bl_position.w - new_aerofoil->tl_position.w;
+					vector_xyz_normalise_function(&down, &down);
+					vector_xyz_cross_product_function(&new_aerofoil->normal, &across, &down);
+					down.x = new_aerofoil->bl_position.x - new_aerofoil->tl_position.x;
+					down.y = new_aerofoil->bl_position.y - new_aerofoil->tl_position.y;
+					down.z = new_aerofoil->bl_position.z - new_aerofoil->tl_position.z;
+					down.w = new_aerofoil->bl_position.w - new_aerofoil->tl_position.w;
+					down.x = 0.0f;
+					left_height = vector_xyz_magnitude(&down);
+					down.x = new_aerofoil->br_position.x - new_aerofoil->tr_position.x;
+					down.y = new_aerofoil->br_position.y - new_aerofoil->tr_position.y;
+					down.z = new_aerofoil->br_position.z - new_aerofoil->tr_position.z;
+					down.w = new_aerofoil->br_position.w - new_aerofoil->tr_position.w;
+					down.x = 0.0f;
+					right_height = vector_xyz_magnitude(&down);
+					width = (float)(fabs(new_aerofoil->tr_position.x - new_aerofoil->tl_position.x)
+						+ fabs(new_aerofoil->br_position.x - new_aerofoil->bl_position.x)) * 0.5f;
+					depth = (float)(fabs(new_aerofoil->tr_position.y - new_aerofoil->tl_position.y)
+						+ fabs(new_aerofoil->br_position.y - new_aerofoil->bl_position.y)) * 0.5f;
+					new_aerofoil->area = sqrt(width * width + depth * depth);
+					new_aerofoil->area *= (left_height + right_height) * 0.5f;
+					new_aerofoil->next = current_body->aerofoil_list;
+					current_body->aerofoil_list = new_aerofoil;
+					break;
+				}
+				case FILE_TAG_BUMPER_HEIGHT:
+					current_body->bumper_height[1] = get_next_file_float(file_ptr);
+					current_body->bumper_height[2] = get_next_file_float(file_ptr);
+					break;
+				case FILE_TAG_COLLISION_SPHERE:
+					new_sphere = &database_sphere[next_free_sphere];
+					next_free_sphere++;
+					memset(new_sphere, 0, sizeof(COLLISION_SPHERE));
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_sphere->position.x = x;
+					new_sphere->position.y = y;
+					new_sphere->position.z = z;
+					new_sphere->position.w = 0.0f;
+					new_sphere->radius = get_next_file_float(file_ptr);
+					last_sphere = current_body->collision_sphere_list;
+					if (last_sphere)
+					{
+						while (last_sphere->next)
+							last_sphere = last_sphere->next;
+
+						last_sphere->next = new_sphere;
+					}
+					else
+					{
+						current_body->collision_sphere_list = new_sphere;
+					}
+					new_sphere->next = NULL;
+					break;
+				case FILE_TAG_DIMENSIONS:
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					current_body->dimensions.x = x;
+					current_body->dimensions.y = y;
+					current_body->dimensions.z = z;
+					current_body->dimensions.w = 0.0f;
+					if (x == 0.0f && y == 0.0f && z == 0.0f)
+						calculate_body_dimensions_from_collision_spheres(current_body);
+					break;
+				case FILE_TAG_GENERIC_BODY_FLAG:
+					current_body->generic_body_flag = get_next_file_int(file_ptr);
+					break;
+				case FILE_TAG_INHERIT_TYPE:
+				{
+					DATABASE_BODY *inherit_body;
+
+					get_next_file_word(file_ptr, inherit_name, DATABASE_NAME_LENGTH);
+					inherit_body = get_database_body_data(inherit_name);
+					copy_body_data(current_body, inherit_body);
+					current_body->inherit_data = inherit_body;
+					break;
+				}
+				case FILE_TAG_MASS:
+				{
+					PHYSICS_POINT_MASS *first_mass;
+
+					new_mass = &database_point_mass[next_free_point_mass];
+					next_free_point_mass++;
+					memset(new_mass, 0, sizeof(PHYSICS_POINT_MASS));
+					new_mass->type = get_next_file_enum(file_ptr, mass_type_names, NUM_MASS_TYPES);
+					new_mass->mass = get_next_file_float(file_ptr);
+					x = get_next_file_float(file_ptr);
+					y = get_next_file_float(file_ptr);
+					z = get_next_file_float(file_ptr);
+					new_mass->position.x = x;
+					new_mass->position.y = y;
+					new_mass->position.z = z;
+					new_mass->position.w = 0.0f;
+					first_mass = current_body->point_mass_list;
+					new_mass->next = first_mass;
+					current_body->point_mass_list = new_mass;
+					current_body->overall_mass += new_mass->mass;
+					break;
+				}
+				case FILE_TAG_MODEL_CD_FACTOR:
+					current_body->model_cd_factor = get_next_file_float(file_ptr);
+					break;
+				case FILE_TAG_MODEL_DOWNFORCE_FACTOR:
+					current_body->model_downforce_factor = get_next_file_float(file_ptr);
+					break;
+				case FILE_TAG_OBJECT_3D_SHAPE:
+					get_next_file_word(file_ptr, name, DATABASE_NAME_LENGTH);
+					safe_strcpy(current_body->object_3d_shape_name, DATABASE_NAME_LENGTH, name);
+					break;
+				case FILE_TAG_OPEN_TOP:
+					current_body->open_top = get_next_file_int(file_ptr);
+					break;
+				case FILE_TAG_TYPE:
+					new_element = create_linked_list_element(new_body_database, index, 0, 0);
+					insert_linked_list_element_into_linked_list(new_element, new_body_database, NULL);
+					current_body = (DATABASE_BODY *)(new_element + 1);
+					get_next_file_word(file_ptr, current_body->name, DATABASE_NAME_LENGTH);
+					current_body->overall_mass = 0.0f;
+					current_body->mass_scaling_factor = 1.0f;
+					current_body->database_id.database_id = 0xff;
+					current_body->database_id.database_index = 0xf;
+					current_body->database_id.type = 0xf;
+					current_body->database_id.index = 0xffff;
+					index++;
+					break;
+				case FILE_TAG_END:
+					close_game_tag_memory_file(BODY_MEMORY_POOL, file_ptr);
+					set_linked_list_allowed_to_edit_flag(new_body_database, 0);
+					return;
+				default:
+#line 452 "\fr3\source\database\db_body.c"
+					set_error_location(__FILE__, __LINE__, 0); error_printf("DB_BODY: unknown data file tag %d", tag);
+					break;
+			}
+		}
+	}
+}
+
+// FUNCTION: 0x51e660
+void deinitialise_body_database(void)
+{
+	destroy_linked_list(new_body_database);
+	safe_free(get_game_memory_pool(BODY_MEMORY_POOL), database_point_mass);
+	database_point_mass = NULL;
+}
+
+// FUNCTION: 0x51e690
+void destroy_body_database_element(void *body_data_ptr)
+{
+	DATABASE_BODY *body_data = body_data_ptr;
+	PHYSICS_AEROFOIL *aerofoil = body_data->aerofoil_list;
+
+	while (aerofoil)
+	{
+		body_data->aerofoil_list = body_data->aerofoil_list->next;
+		safe_free(get_game_memory_pool(BODY_MEMORY_POOL), aerofoil);
+		aerofoil = body_data->aerofoil_list;
+	}
+}
+
+// FUNCTION: 0x51e6c0
+void copy_body_data(DATABASE_BODY *current_body, DATABASE_BODY *inherit_body)
+{
+	if (!current_body->aerofoil_list)
+	{
+		PHYSICS_AEROFOIL *inherit_aerofoil;
+
+		for (inherit_aerofoil = inherit_body->aerofoil_list; inherit_aerofoil; inherit_aerofoil = inherit_aerofoil->next)
+		{
+			PHYSICS_AEROFOIL *new_aerofoil = safe_malloc_aligned_memory(get_game_memory_pool(BODY_MEMORY_POOL), sizeof(PHYSICS_AEROFOIL), 0);
+
+			memset(new_aerofoil, 0, sizeof(PHYSICS_AEROFOIL));
+			new_aerofoil->type = inherit_aerofoil->type;
+			new_aerofoil->tl_position.x = inherit_aerofoil->tl_position.x;
+			new_aerofoil->tl_position.y = inherit_aerofoil->tl_position.y;
+			new_aerofoil->tl_position.z = inherit_aerofoil->tl_position.z;
+			new_aerofoil->tl_position.w = inherit_aerofoil->tl_position.w;
+			new_aerofoil->original_tl_position.x = inherit_aerofoil->tl_position.x;
+			new_aerofoil->original_tl_position.y = inherit_aerofoil->tl_position.y;
+			new_aerofoil->original_tl_position.z = inherit_aerofoil->tl_position.z;
+			new_aerofoil->original_tl_position.w = inherit_aerofoil->tl_position.w;
+			new_aerofoil->tr_position.x = inherit_aerofoil->tr_position.x;
+			new_aerofoil->tr_position.y = inherit_aerofoil->tr_position.y;
+			new_aerofoil->tr_position.z = inherit_aerofoil->tr_position.z;
+			new_aerofoil->tr_position.w = inherit_aerofoil->tr_position.w;
+			new_aerofoil->original_tr_position.x = inherit_aerofoil->tr_position.x;
+			new_aerofoil->original_tr_position.y = inherit_aerofoil->tr_position.y;
+			new_aerofoil->original_tr_position.z = inherit_aerofoil->tr_position.z;
+			new_aerofoil->original_tr_position.w = inherit_aerofoil->tr_position.w;
+			new_aerofoil->bl_position.x = inherit_aerofoil->bl_position.x;
+			new_aerofoil->bl_position.y = inherit_aerofoil->bl_position.y;
+			new_aerofoil->bl_position.z = inherit_aerofoil->bl_position.z;
+			new_aerofoil->bl_position.w = inherit_aerofoil->bl_position.w;
+			new_aerofoil->br_position.x = inherit_aerofoil->br_position.x;
+			new_aerofoil->br_position.y = inherit_aerofoil->br_position.y;
+			new_aerofoil->br_position.z = inherit_aerofoil->br_position.z;
+			new_aerofoil->br_position.w = inherit_aerofoil->br_position.w;
+			new_aerofoil->normal.x = inherit_aerofoil->normal.x;
+			new_aerofoil->normal.y = inherit_aerofoil->normal.y;
+			new_aerofoil->normal.z = inherit_aerofoil->normal.z;
+			new_aerofoil->normal.w = inherit_aerofoil->normal.w;
+			new_aerofoil->area = inherit_aerofoil->area;
+			new_aerofoil->next = current_body->aerofoil_list;
+			current_body->aerofoil_list = new_aerofoil;
+		}
+	}
+	current_body->open_top = inherit_body->open_top;
+	memcpy(current_body->bumper_height, inherit_body->bumper_height, sizeof(current_body->bumper_height));
+	if (current_body->model_cd_factor > 0.0f)
+		problem_log_printf("Possibly overwriting %s Cd factor when inheriting. Current value %f, new %f", current_body->name,
+			current_body->model_cd_factor, inherit_body->model_cd_factor);
+	current_body->model_cd_factor = inherit_body->model_cd_factor;
+	if (current_body->model_downforce_factor > 0.0f)
+		problem_log_printf("Possibly overwriting %s Df factor when inheriting. Current value %f, new %f", current_body->name,
+			current_body->model_downforce_factor, inherit_body->model_downforce_factor);
+	current_body->model_downforce_factor = inherit_body->model_downforce_factor;
+	current_body->database_id = inherit_body->database_id;
+	current_body->dimensions.x = inherit_body->dimensions.x;
+	current_body->dimensions.y = inherit_body->dimensions.y;
+	current_body->dimensions.z = inherit_body->dimensions.z;
+	current_body->dimensions.w = inherit_body->dimensions.w;
+	if (!strlen(current_body->object_3d_shape_name))
+		safe_strcpy(current_body->object_3d_shape_name, DATABASE_NAME_LENGTH, inherit_body->object_3d_shape_name);
+}
+
+// FUNCTION: 0x51e8e0
+DATABASE_BODY *get_database_body_data(char *name)
+{
+	LINKED_LIST_ELEMENT *list_element;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+	{
+		DATABASE_BODY *body_data = (DATABASE_BODY *)(list_element + 1);
+		if (!stricmp(body_data->name, name))
+			return body_data;
+	}
+
+	return NULL;
+}
+
+// FUNCTION: 0x51e920
+DATABASE_BODY *get_database_body_data_from_database_name(char *name)
+{
+	LINKED_LIST_ELEMENT *list_element;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+	{
+		DATABASE_BODY *body_data = (DATABASE_BODY *)(list_element + 1);
+		if (!stricmp(body_data->object_3d_shape_name, name))
+			return body_data;
+	}
+
+	return NULL;
+}
+
+// FUNCTION: 0x51e960
+DATABASE_BODY *get_database_body_data_from_sub_object_id(OBJECT_3D_ID_BITS sub_object_id)
+{
+	LINKED_LIST_ELEMENT *list_element;
+	DATABASE_BODY *body_data;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+	{
+		body_data = (DATABASE_BODY *)(list_element + 1);
+		if (body_data->sub_object_id.database_id == sub_object_id.database_id
+			&& body_data->sub_object_id.database_index == sub_object_id.database_index
+			&& body_data->sub_object_id.type == sub_object_id.type
+			&& body_data->sub_object_id.index == sub_object_id.index)
+			return body_data;
+	}
+
+	return NULL;
+}
+
+// FUNCTION: 0x51e9e0
+void set_body_database_dimensions(DATABASE_BODY *body_data, int object_number)
+{
+	float *bounding_box = (float *)get_object_3d_collision_bounds(object_number);
+	float x = bounding_box[1] - bounding_box[0];
+	float y = bounding_box[3] - bounding_box[2];
+	float z = bounding_box[5] - bounding_box[4];
+
+	body_data->dimensions.x = x;
+	body_data->dimensions.y = y;
+	body_data->dimensions.z = z;
+	body_data->dimensions.w = 0.0f;
+}
+
+// FUNCTION: 0x51ea40
+PHYSICS_POINT_MASS *get_database_body_point_mass_list(DATABASE_BODY *body_data)
+{
+	while (!body_data->point_mass_list)
+		body_data = body_data->inherit_data;
+
+	return body_data->point_mass_list;
+}
+
+// FUNCTION: 0x51ea60
+COLLISION_SPHERE *get_database_body_collision_sphere_list(DATABASE_BODY *body_data)
+{
+	while (!body_data->collision_sphere_list)
+		body_data = body_data->inherit_data;
+
+	return body_data->collision_sphere_list;
+}
+
+// FUNCTION: 0x51ea80
+void initialise_body_database_sub_object_ids(int database_id)
+{
+	LINKED_LIST_ELEMENT *list_element;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+	{
+		float unused;
+		DATABASE_BODY *body_data = (DATABASE_BODY *)(list_element + 1);
+		body_data->sub_object_id = get_object_3d_scene_link_type_id_from_name(database_id, body_data->name);
+		if (body_data->sub_object_id.database_id != 0xff && body_data->sub_object_id.database_index != 0xf
+			&& body_data->sub_object_id.type != 0xf && body_data->sub_object_id.index != 0xffff)
+			unused = get_object_3d_radius(*(object_3d_id_number *)&body_data->sub_object_id);
+	}
+}
+
+// FUNCTION: 0x51eb00
+void walk_body_database(void) /* empty loop, body compiled out */
+{
+	LINKED_LIST_ELEMENT *list_element;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+		;
+}
+
+// FUNCTION: 0x51eb20
+DATABASE_BODY *get_closest_database_body(float *bounding_box, float *x_scale, float *y_scale, float *z_scale,
+	float *average_scale, object_3d_id_number sub_object_id)
+{
+	LINKED_LIST_ELEMENT *list_element;
+	DATABASE_BODY *closest_body;
+	float best_ratio;
+	float width = bounding_box[1] - bounding_box[0];
+	float length = bounding_box[5] - bounding_box[4];
+	float height = bounding_box[3] - bounding_box[2];
+	float width_to_height = width / height;
+	float width_to_length = width / length;
+	float length_to_height = length / height;
+	float best_x_scale;
+	float best_error;
+	float best_z_scale;
+	float best_y_scale;
+	float unused;
+	float ratio;
+
+	closest_body = NULL;
+	best_error = 3.4028235e38f;
+	best_x_scale = 0.0f;
+	best_y_scale = 0.0f;
+	best_z_scale = 0.0f;
+
+	for (list_element = new_body_database->first_element; list_element; list_element = list_element->next)
+	{
+		float body_width;
+		float ratio1;
+		float body_width_to_height;
+		DATABASE_BODY *body_data;
+		float body_height;
+		float body_length_to_height;
+		float body_width_to_length;
+		float ratio2;
+		float body_length;
+		float ratio3;
+		double error;
+
+		body_data = (DATABASE_BODY *)(list_element + 1);
+		if (body_data->generic_body_flag)
+		{
+			body_width = body_data->dimensions.x;
+			body_height = body_data->dimensions.y;
+			body_length = body_data->dimensions.z;
+			body_width_to_length = body_width / body_length;
+			body_width_to_height = body_width / body_height;
+			body_length_to_height = body_length / body_height;
+
+			if (width_to_length < body_width_to_length)
+				ratio1 = width_to_length / body_width_to_length;
+			else
+				ratio1 = body_width_to_length / width_to_length;
+			if (width_to_height < body_width_to_height)
+				ratio2 = width_to_height / body_width_to_height;
+			else
+				ratio2 = body_width_to_height / width_to_height;
+			if (length_to_height < body_length_to_height)
+				ratio3 = length_to_height / body_length_to_height;
+			else
+				ratio3 = body_length_to_height / length_to_height;
+			ratio = fabs(ratio1 * ratio2 * ratio3);
+			error = fabs(1.0f - ratio);
+			if (error < best_error)
+			{
+				best_z_scale = length / body_length;
+				best_x_scale = width / body_width;
+				best_y_scale = height / body_height;
+				best_error = error;
+				closest_body = body_data;
+				best_ratio = ratio;
+			}
+		}
+	}
+
+	/* source uncertain (docs/uncertain-matches.md): a test of the best ratio that leaves no code */
+	if (best_ratio < 0.5f)
+		unused = 0.0f;
+	*x_scale = best_x_scale;
+	*y_scale = best_y_scale;
+	*z_scale = best_z_scale;
+	*average_scale = (*x_scale + *y_scale + *z_scale) * 0.33333334f;
+	if (!OBJECT_3D_ID_VALID(sub_object_id))
+		return closest_body;
+	unused = get_object_3d_radius(sub_object_id);
+	return closest_body;
+}
+
+// FUNCTION: 0x51ed20
+void calculate_body_dimensions_from_collision_spheres(DATABASE_BODY *body_data)
+{
+	float max_y;
+	float min_x;
+	COLLISION_SPHERE *sphere;
+	float max_x;
+	float min_y;
+	float min_z;
+	float max_z;
+	int symmetric;
+	float x;
+	float y;
+	float z;
+
+	min_x = 0.0f;
+	max_x = 0.0f;
+	min_y = 0.0f;
+	max_y = 0.0f;
+	min_z = 0.0f;
+	max_z = 0.0f;
+	symmetric = 1;
+
+	for (sphere = body_data->collision_sphere_list; sphere; sphere = sphere->next)
+	{
+		float low_x;
+		float high_x;
+		float low_y;
+		float high_y;
+		float low_z;
+		float high_z;
+
+		low_x = sphere->position.x;
+		if (low_x < 0.0f)
+			symmetric = 0;
+		low_x -= sphere->radius;
+		if (low_x < min_x)
+			min_x = low_x;
+		high_x = sphere->position.x + sphere->radius;
+		if (high_x > max_x)
+			max_x = high_x;
+		low_y = sphere->position.y - sphere->radius;
+		if (low_y < min_y)
+			min_y = low_y;
+		high_y = sphere->position.y + sphere->radius;
+		if (high_y > max_y)
+			max_y = high_y;
+		low_z = sphere->position.z - sphere->radius;
+		if (low_z < min_z)
+			min_z = low_z;
+		high_z = sphere->position.z + sphere->radius;
+		if (high_z > max_z)
+			max_z = high_z;
+	}
+
+	if (symmetric)
+		min_x = -max_x;
+	x = max_x - min_x;
+	y = max_y - min_y;
+	z = max_z - min_z;
+	body_data->dimensions.x = x;
+	body_data->dimensions.y = y;
+	body_data->dimensions.z = z;
+	body_data->dimensions.w = 0.0f;
+}
