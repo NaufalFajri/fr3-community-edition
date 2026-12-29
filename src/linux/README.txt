@@ -33,7 +33,7 @@ In a virtual machine
   There is usually no real Vulkan there and the processor draws the picture: use a small window without antialiasing.
 
 Not done yet
-  Films are skipped, controllers have no force feedback.
+  Controllers have no force feedback.
 
 If it crashes
   Send linuxcrash.log and debug.log from this folder.

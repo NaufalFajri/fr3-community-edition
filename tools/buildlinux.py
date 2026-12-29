@@ -11,7 +11,7 @@ MODS = build.ROOT / 'src' / 'linux'
 ZIG = build.ROOT / '3rdparty/zig/ziglang/zig.exe'
 SDL = build.ROOT / '3rdparty/linux/SDL3-3.4.22'
 LIBRARIES = build.ROOT / '3rdparty/linux/lib'        # libSDL3.so.0 and libvulkan.so.1
-FFMPEG = build.ROOT / '3rdparty/linux/ffmpeg'        # only the WMA decoder, linked into the game
+FFMPEG = build.ROOT / '3rdparty/linux/ffmpeg'        # only the decoders of the music and the films, linked into the game
 TARGET = ['-target', 'x86_64-linux-gnu.2.31', '-O2', '-g', '-fno-pie', '-fno-sanitize=all', '-ffunction-sections', '-w']
 FLAGS = [*TARGET, '-S', '-emit-llvm', '-std=gnu17', '-fms-extensions', '-fpermissive', '-funsigned-char', '-fshort-wchar', '-fno-builtin-wcslen',
          '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off', '-D_WIN64',

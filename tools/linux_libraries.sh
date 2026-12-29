@@ -1,5 +1,5 @@
 #!/bin/bash
-# The libraries of the Linux version, into 3rdparty/linux: SDL 3, the Vulkan loader and the WMA decoder of FFmpeg.
+# The libraries of the Linux version, into 3rdparty/linux: SDL 3, the Vulkan loader and the WMA and WMV 7 decoders of FFmpeg.
 # Run it as root in Ubuntu 26.04 (WSL will do): sudo tools/linux_libraries.sh
 # ponytail: they need this Ubuntu's glibc; build them on an older system to support older ones
 set -e
@@ -26,7 +26,7 @@ strip -o "$OUT/lib/libSDL3.so.0" "$WORK/sdl/libSDL3.so.0"
 
 cd "$WORK/ffmpeg-$FFMPEG"
 ./configure --prefix="$WORK/ffmpeg" --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-avdevice --disable-avfilter \
-  --disable-swscale --disable-swresample --disable-network --disable-x86asm --disable-debug --enable-demuxer=asf --enable-decoder=wmav1,wmav2 \
+  --disable-swscale --disable-swresample --disable-network --disable-x86asm --disable-debug --enable-demuxer=asf --enable-decoder=wmav1,wmav2,wmv1 \
   --enable-protocol=file --extra-cflags="-fno-pie -ffunction-sections" --extra-ldflags=-no-pie
 make -j"$(nproc)" install
 cp -r "$WORK/ffmpeg/include" "$WORK/ffmpeg/lib" COPYING.LGPLv2.1 "$OUT/ffmpeg/"

@@ -14,6 +14,12 @@ extern long x64_done(long result);
 
 extern void x64_install_crash_handler(void);
 
+/* The films: x64/film.c and linux/film.c. The volume is in hundredths of a decibel. */
+extern int film_open(const char *filename, int sound, int *width, int *height);
+extern int film_update(unsigned char *data, int pitch);
+extern void film_set_volume(int volume);
+extern void film_close(void);
+
 /* Returns the pointer if it fits in 4 bytes; otherwise the game ends with a message. */
 extern void *x64_low(void *pointer);
 

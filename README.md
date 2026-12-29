@@ -9,9 +9,9 @@ This is an unofficial fan project. It isn't made, endorsed or supported by Ford,
 
 | Version | Graphics | State |
 | --- | --- | --- |
-| Windows, 64-bit | Our own Vulkan renderer | Playable, without films |
+| Windows, 64-bit | Our own Vulkan renderer | Playable |
 | Windows, 32-bit | Direct3D 9 | Playable |
-| Linux, 64-bit | The same Vulkan renderer, with SDL 3 | New: menus, races, sound, speech and music work; tested in Ubuntu 26.04 without a real graphics card, on X11 and Wayland |
+| Linux, 64-bit | The same Vulkan renderer, with SDL 3 | New: menus, races, sound, speech, music and films work; tested in Ubuntu 26.04 without a real graphics card, on X11 and Wayland |
 
 Made with the files of the Czech retail version. On Linux those of the international release have been tried in a race and those of the Steam release in the
 menus; they work too, without Czech and Russian, because only the Czech version has the fonts for them.
@@ -36,7 +36,6 @@ menus; they work too, without Czech and Russian, because only the Czech version 
 
 ## Planned
 
-- Films (intro and menu) in both 64-bit versions
 - Linux: older distributions, force feedback, tests with real graphics cards, controllers and the Steam Deck
 - Sharper menu text at high resolutions
 - A current zlib
@@ -70,7 +69,7 @@ The result is `build/fr3.exe`. Copy it into the game's folder under another name
 
 1. Install the Vulkan SDK, as above.
 2. `pip install --no-deps --target 3rdparty/zig ziglang==0.17.1` (the compiler)
-3. In Ubuntu 26.04, for example in WSL, in this folder: `sudo tools/linux_libraries.sh` (builds SDL 3 and FFmpeg's WMA decoder, some 5 minutes)
+3. In Ubuntu 26.04, for example in WSL, in this folder: `sudo tools/linux_libraries.sh` (builds SDL 3 and FFmpeg's decoders for the music and the films, some 5 minutes)
 4. `python tools/buildlinux.py`
 
 The result is `buildlinux/fr3_de`. To get it onto a Linux computer:

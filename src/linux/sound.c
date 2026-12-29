@@ -536,6 +536,35 @@ static int SDLCALL load_music(void *data)
 	return 0;
 }
 
+static VOICE film;
+static float film_volume;
+
+/* The sound of the film in this file, decoded before it starts; NULL ends it. */
+void linux_play_film_sound(const char *path)
+{
+	int channels = 2;
+	int rate = 44100;
+
+	if (!output)
+		return;
+	remove_voice(&film);
+	free(film.data);
+	memset(&film, 0, sizeof(film));
+	if (!path)
+		return;
+	film.data = decode_music(path, &film.size, &channels, &rate);
+	film.format.nChannels = channels;
+	film.step = (double)rate / RATE;
+	film.volume = film_volume;
+	add_voice(&film);
+	start_voice(&film, 0);
+}
+
+void linux_set_film_volume(int volume)
+{
+	film.volume = film_volume = volume;
+}
+
 void initialise_wma_system(void)
 {
 	music_finished = NULL;

@@ -480,7 +480,12 @@ int open_movie(char *filename, int loop)
 	movie_frame_received = 0;
 	movie_file_loop = loop;
 #ifdef _WIN64
-	return 0;
+	if (!film_open(filename, movie_sound_enabled, (int *)&movie_width, (int *)&movie_y_size))
+		return 0;
+	create_movie_screens();
+	movie_initialised = 1;
+	set_movie_volume(movie_volume);
+	return 1;
 #endif
 	CoInitialize(NULL);
 	file = safe_fopen(filename, "r");
@@ -566,6 +571,9 @@ void destroy_movie(void)
 {
 	int loop;
 
+#ifdef _WIN64
+	film_close();
+#endif
 	for (loop = 0; loop < NUMBER_OF_MOVIE_SCREENS; loop++)
 	{
 		if (movie_screens[loop])
@@ -778,6 +786,14 @@ int update_movie(void)
 	unsigned int row;
 	unsigned char *source;
 
+#ifdef _WIN64
+	if (!movie_initialised)
+		return 0;
+	lock_screen(movie_screens[0], 0);
+	result = film_update(get_screen_data(movie_screens[0]), get_screen_pitch(movie_screens[0]));
+	unlock_screen(movie_screens[0], 0);
+	return result;
+#endif
 	if (!movie_media_event)
 		return 0;
 	result = movie_media_event->lpVtbl->WaitForCompletion(movie_media_event, 0, &event);
@@ -897,11 +913,16 @@ void create_movie_screens(void)
 	int y_size;
 	int x_size;
 
+#ifdef _WIN64
+	x_size = movie_width;
+	y_size = movie_y_size;
+#else
 	memset(&type, 0, sizeof(type));
 	movie_sample_grabber->lpVtbl->GetConnectedMediaType(movie_sample_grabber, &type);
 	header = (VIDEOINFOHEADER *)type.pbFormat;
 	x_size = header->bmiHeader.biWidth;
 	y_size = header->bmiHeader.biHeight;
+#endif
 	if (x_size <= 32)
 		width = 32;
 	else if (x_size <= 64)
@@ -1026,7 +1047,7 @@ void draw_movie_fade_out(float time, float length)
 	float remaining;
 	float scale;
 
-	if (!movie_media_event)
+	if (!movie_initialised)
 		return;
 	remaining = length - time;
 	scale = 1.0f / length;
@@ -1055,9 +1076,15 @@ void set_movie_volume(float volume)
 	int level;
 	int hardware_volume;
 
+#ifndef _WIN64
 	if (!movie_basic_audio)
 		return;
+#endif
 	level = (int)(volume * 255.0f);
 	hardware_volume = sound_volume_table[level];
+#ifdef _WIN64
+	film_set_volume(hardware_volume);
+	return;
+#endif
 	movie_basic_audio->lpVtbl->put_Volume(movie_basic_audio, hardware_volume);
 }
