@@ -252,11 +252,22 @@ void update_mounting_programmed_position(ENTITY *mounting_en)
 	update_mounting_shake(mounting_en);
 }
 
+extern int camera_shake_enabled;
+
 // FUNCTION: 0x4d79f0
 void update_mounting_shake(ENTITY *mounting_en)
 {
 	CAMERA_SHAKE *shake = ((MOUNTING_ENTITY *)mounting_en->data)->shake;
 
+	if (!camera_shake_enabled)
+	{
+		if (shake)
+		{
+			shake->offset.x = shake->offset.y = shake->offset.z = shake->offset.w = 0.0f;
+			shake->target.x = shake->target.y = shake->target.z = shake->target.w = 0.0f;
+		}
+		return;
+	}
 	if (shake && shake->enabled == 1)
 	{
 		VECTOR delta;

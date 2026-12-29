@@ -416,6 +416,8 @@ VECTOR get_updated_camera_xyz_controlled_focus_position(ENTITY *camera_en, VECTO
 	return focus;
 }
 
+int camera_shake_enabled = 1;
+
 // FUNCTION: 0x4d4af0
 void update_camera_shake(ENTITY *camera_en)
 {
@@ -423,6 +425,15 @@ void update_camera_shake(ENTITY *camera_en)
 	float step;
 	CAMERA_SHAKE *shake = ((CAMERA_ENTITY *)camera_en->data)->shake;
 
+	if (!camera_shake_enabled)
+	{
+		if (shake)
+		{
+			shake->offset.x = shake->offset.y = shake->offset.z = shake->offset.w = 0.0f;
+			shake->target.x = shake->target.y = shake->target.z = shake->target.w = 0.0f;
+		}
+		return;
+	}
 	if (shake->time > shake->period)
 		set_camera_shake_target(camera_en);
 	shake->time += game_delta_time;
