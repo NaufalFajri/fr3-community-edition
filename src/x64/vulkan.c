@@ -1825,6 +1825,14 @@ static void create_swapchain(void)
 
 	CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, window_surface, &capabilities));
 	swapchain_size = capabilities.currentExtent;
+	if (swapchain_size.width == UINT32_MAX)		/* Wayland leaves the size to us */
+	{
+		RECT client;
+
+		GetClientRect(window, &client);
+		swapchain_size.width = client.right;
+		swapchain_size.height = client.bottom;
+	}
 	if (!swapchain_size.width || !swapchain_size.height)
 		return;		/* minimised */
 	vkDeviceWaitIdle(device);

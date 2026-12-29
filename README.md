@@ -11,9 +11,10 @@ This is an unofficial fan project. It isn't made, endorsed or supported by Ford,
 | --- | --- | --- |
 | Windows, 64-bit | Our own Vulkan renderer | Playable, without films |
 | Windows, 32-bit | Direct3D 9 | Playable |
-| Linux, 64-bit | The same Vulkan renderer, with SDL 3 | New: menus, races, sound, speech and music work; tested in Ubuntu 26.04 on a virtual display only |
+| Linux, 64-bit | The same Vulkan renderer, with SDL 3 | New: menus, races, sound, speech and music work; tested in Ubuntu 26.04 without a real graphics card, on X11 and Wayland |
 
-Made with the files of the Czech retail version. Those of other releases haven't been tested.
+Made with the files of the Czech retail version. On Linux those of the international release have been tried in a race and those of the Steam release in the
+menus; they work too, without Czech and Russian, because only the Czech version has the fonts for them.
 
 ## Done
 
@@ -72,10 +73,27 @@ The result is `build/fr3.exe`. Copy it into the game's folder under another name
 3. In Ubuntu 26.04, for example in WSL, in this folder: `sudo tools/linux_libraries.sh` (builds SDL 3 and FFmpeg's WMA decoder, some 5 minutes)
 4. `python tools/buildlinux.py`
 
-The result is `buildlinux/fr3_de`. `python tools/buildlinux.py pack` puts it into an archive together with its libraries **and the game data from
-`build64/run`**. That archive is for your own Linux computer only: don't share it.
+The result is `buildlinux/fr3_de`. To get it onto a Linux computer:
 
-On Linux the game needs glibc 2.43 or newer and a Vulkan driver (`mesa-vulkan-drivers` on Ubuntu).
+- `python tools/buildlinux.py pack` makes `buildlinux/fr3_de-linux.tar.gz` with the program, its libraries and their licences, **without the game's files**.
+  Everybody adds those from their own copy, as described below.
+- `python tools/buildlinux.py packgame` makes `buildlinux/fr3_de-linux-with-game.tar.gz`, which also has the game data from `build64/run`. It is only for
+  your own computers: don't share it.
+
+### Install on Linux
+
+1. Unpack the archive: `tar xzf fr3_de-linux.tar.gz`
+2. Copy all folders of your installed game (`3DDATA`, `ANIMS`, `CONFIG` and so on) into the new folder `fr3_de-linux`. The Windows programs aren't needed.
+3. Install a Vulkan driver if there is none (`mesa-vulkan-drivers` on Ubuntu).
+4. In that folder: `./fr3_de`
+
+It runs on X11 and on Wayland desktops, there through XWayland. `SDL_VIDEO_DRIVER=wayland ./fr3_de` uses Wayland directly; on GNOME the window then has no
+title bar.
+
+On NixOS start it with `./nixos.sh`, which gets SDL 3 and the Vulkan loader from Nixpkgs. This hasn't been tested yet.
+
+The included libraries need glibc 2.43 or newer, as in Ubuntu 26.04 (`ldd --version` shows yours). On an older system with glibc 2.29 or newer, delete
+`libSDL3.so.0` and `libvulkan.so.1` from the folder and install SDL 3 and the Vulkan loader from the distribution.
 
 ## What is where
 

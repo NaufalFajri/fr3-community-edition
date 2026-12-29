@@ -268,10 +268,19 @@ void game_options_highlighted_function(UI_OBJECT *obj, int arg)
 					play_application_2d_sound_effect(8);
 					break;
 				case GAME_OPTION_LANGUAGE:
-					game_options.language += *direction == 3 ? 1 : NUMBER_OF_SELECTABLE_LANGUAGES - 1;
-					game_options.language %= NUMBER_OF_SELECTABLE_LANGUAGES;
+				{
+					int old = game_options.language;
+					char directory[32];
+
+					do		/* past those this copy has no fonts for */
+					{
+						game_options.language += *direction == 3 ? 1 : NUMBER_OF_SELECTABLE_LANGUAGES - 1;
+						game_options.language %= NUMBER_OF_SELECTABLE_LANGUAGES;
+					} while (game_options.language != old && !get_font_directory(&languages[game_options.language], directory, sizeof(directory)));
+
 					play_application_2d_sound_effect(8);
 					break;
+				}
 				default:
 #line 439 "\fr3\source\ui\ui_scrns\ui_gmopt.c"
 					set_error_location(__FILE__, __LINE__, 0);

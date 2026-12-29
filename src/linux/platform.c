@@ -190,6 +190,7 @@ HWND WINAPI CreateWindowExA(DWORD ex_style, LPCSTR class_name, LPCSTR name, DWOR
 {
 	window_style = style;
 	SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+	SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");		/* no title bar on GNOME's Wayland; SDL_VIDEO_DRIVER=wayland still chooses it */
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC)
 		|| !(linux_window = SDL_CreateWindow(name, 640, 480, SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY)))
 	{

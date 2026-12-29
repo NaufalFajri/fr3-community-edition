@@ -5,6 +5,8 @@
 #include <string.h>
 #include <stddef.h>
 #include <language.h>
+#include <files.h>
+#include <safestr.h>
 
 #define LANGUAGE_FILENAME "language.txt"
 #define DEFAULT_LANGUAGE 0
@@ -50,14 +52,30 @@ int initialise_language(void)
 		return system_language;
 	if (fscanf(file, "%7s", code) == 1)
 	{
+		char directory[32];
+
 		for (i = 0; i < NUMBER_OF_SELECTABLE_LANGUAGES; i++)
 		{
-			if (!stricmp(code, languages[i].code))
+			if (!stricmp(code, languages[i].code) && get_font_directory(&languages[i], directory, sizeof(directory)))
 				system_language = languages[i].language;
 		}
 	}
 	fclose(file);
 	return system_language;
+}
+
+/* The folder with the language's fonts. Czech copies of the game have a folder for each set, the others have the standard fonts in FONTS itself.
+   Returns 0 if this copy doesn't have them. */
+int get_font_directory(LANGUAGE *language, char *directory, int size)
+{
+	char filename[64];
+
+	safe_sprintf(directory, size, "fonts\\%s", language->font_directory);
+	safe_sprintf(filename, sizeof(filename), "%s\\fontbase.dat", directory);
+	if (file_exists(filename))
+		return 1;
+	safe_strcpy(directory, size, "fonts");
+	return !strcmp(language->font_directory, "standard") && file_exists("fonts\\fontbase.dat");
 }
 
 /* Without the file (a folder that can't be written to) the choice only lasts until the game is closed. */

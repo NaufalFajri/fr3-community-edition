@@ -1,7 +1,8 @@
 """Build the Linux version, buildlinux/fr3_de, on Windows with Clang (the "ziglang" package, which has Linux's headers and linker).
 The libraries are made by tools/linux_libraries.sh.
 The sources are the 64-bit version's (build64.py) with two more changes: Linux's long has 8 bytes and its wchar_t 4, the game's data has 4 and 2.
-Usage: python tools/buildlinux.py [pack]   (all messages: buildlinux/log.txt; pack also makes the archive for players)"""
+Usage: python tools/buildlinux.py [pack | packgame]   (all messages: buildlinux/log.txt)
+pack also makes the archive for players, without the game's files; packgame makes one with them, only for your own computers"""
 import collections, inspect, io, pathlib, re, subprocess, sys, tarfile
 import build, build64, x64ptr, x64shaders
 
@@ -88,15 +89,15 @@ def fix_ir(text):
     return '\n'.join(lines)
 
 
-def pack():
-    """The game, its libraries and the game's data (of build64/run, without saves, logs and what is only for Windows) as an archive for Linux."""
-    archive = OUT / 'fr3_de-linux.tar.gz'
+def pack(with_game):
+    """The program and its libraries as an archive for Linux; with_game adds the game's data (of build64/run, without saves, logs and what is only for Windows)."""
+    archive = OUT / ('fr3_de-linux-with-game.tar.gz' if with_game else 'fr3_de-linux.tar.gz')
     top = 'fr3_de-linux/'
 
     def owner(info):
         info.uid = info.gid = 0
         info.uname = info.gname = ''
-        info.mode = 0o755 if info.isdir() or info.name in (top + 'fr3_de',) else 0o644
+        info.mode = 0o755 if info.isdir() or info.name in (top + 'fr3_de', top + 'nixos.sh') else 0o644
         return info
 
     with tarfile.open(archive, 'w:gz', compresslevel=4) as tar:
@@ -109,13 +110,14 @@ def pack():
             tar.addfile(owner(info))
 
         add(OUT / 'fr3_de', 'fr3_de')
-        add(MODS / 'README.txt', 'README.txt')
+        for name in ('README.txt', 'nixos.sh', 'nixos.nix'):
+            add(MODS / name, name)
         for library in sorted(LIBRARIES.glob('*.so.*')):
             add(library, library.name)
         add(SDL / 'LICENSE.txt', 'licenses/SDL3.txt')
         add(LIBRARIES / 'libvulkan-license.txt', 'licenses/Vulkan-loader.txt')
         add(FFMPEG / 'COPYING.LGPLv2.1', 'licenses/FFmpeg.txt')
-        for path in sorted(p for p in (build.ROOT / 'build64' / 'run').iterdir() if p.is_dir()):
+        for path in sorted(p for p in (build.ROOT / 'build64' / 'run').iterdir() if with_game and p.is_dir()):
             if path.name == 'SAVEDATA':        # only the empty folders
                 for p in [path, *(p for p in path.rglob('*') if p.is_dir())]:
                     folder(p.relative_to(path.parent).as_posix())
@@ -173,8 +175,8 @@ def main():
     (OUT / 'link.txt').write_text(r.stderr, encoding='utf-8')
     print('\n'.join(sorted(set(re.findall(r'(?:undefined|duplicate) symbol: .*', r.stderr)))[:60]) or r.stderr[:3000])
     print('linked' if r.returncode == 0 else 'not linked')
-    if r.returncode == 0 and 'pack' in sys.argv:
-        pack()
+    if r.returncode == 0 and {'pack', 'packgame'} & {*sys.argv}:
+        pack('packgame' in sys.argv)
     sys.exit(r.returncode)
 
 

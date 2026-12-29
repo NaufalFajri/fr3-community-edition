@@ -3,3 +3,4 @@ src/** text eol=crlf
 tools/*.c text eol=crlf
 link/*.c text eol=crlf
 *.bat text eol=crlf
+src/linux/nixos.* text eol=lf

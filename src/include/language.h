@@ -26,5 +26,6 @@ extern LANGUAGE languages[NUMBER_OF_SELECTABLE_LANGUAGES];
 extern int initialise_language(void);
 extern void set_system_language(int language);
 extern int get_language_index(int language);
+extern int get_font_directory(LANGUAGE *language, char *directory, int size);
 
 #endif

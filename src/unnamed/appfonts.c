@@ -27,6 +27,7 @@ wchar_t *application_font_names[NUMBER_OF_FONTS] =
 static void load_application_fonts(void)
 {
 	LANGUAGE *language = &languages[get_language_index(system_language)];
+	char directory[32];
 	char header_filename[64];
 	char data_filename[64];
 	int sizes[NUMBER_OF_FONTS];
@@ -56,8 +57,9 @@ static void load_application_fonts(void)
 	for (loop = 1; loop < NUMBER_OF_FONTS; loop++)
 		application_font_names[loop] = language->font_name;
 
-	safe_sprintf(header_filename, sizeof(header_filename), "fonts\\%s\\fontbase.dat", language->font_directory);
-	safe_sprintf(data_filename, sizeof(data_filename), "fonts\\%s\\fontdata.dat", language->font_directory);
+	get_font_directory(language, directory, sizeof(directory));
+	safe_sprintf(header_filename, sizeof(header_filename), "%s\\fontbase.dat", directory);
+	safe_sprintf(data_filename, sizeof(data_filename), "%s\\fontdata.dat", directory);
 	begin_font_loading_system(header_filename, data_filename);
 
 	for (loop = 0; loop < NUMBER_OF_FONTS; loop++)

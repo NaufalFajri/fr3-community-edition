@@ -477,6 +477,8 @@ int flip_screen_colour(int a, int b, int c, RGB_COLOUR colour)
 	swap_d3d_triangle_slot_priorities();
 	end_d3d_statistics(2);
 	begin_d3d_statistics(2);
+	if (close_requested)		/* the window's X, Alt+F4, or the system */
+		exit_application();
 	if (!d3d_device_ready)
 	{
 		wait_for_d3d_device();
