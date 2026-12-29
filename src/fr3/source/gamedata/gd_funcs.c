@@ -214,7 +214,7 @@ void set_driver_profile_to_default_values(int profile_index)
 	driver_profiles[profile_index].best_wheel_spin_time = 0.0f;
 	driver_profiles[profile_index].best_air_distance = 0.0f;
 	reset_driver_rating_data(profile_index);
-	driver_profiles[profile_index].driving_model = 2;
+	driver_profiles[profile_index].driving_model = 1;
 	driver_profiles[profile_index].model_automatic_gearbox_enabled = 1;
 	driver_profiles[profile_index].model_traction_control_enabled = 0;
 	driver_profiles[profile_index].model_anti_lock_brakes_enabled = 0;

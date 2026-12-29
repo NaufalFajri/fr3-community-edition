@@ -18,18 +18,21 @@
 #include <langbase.h>
 #include <language.h>
 
-#define NUM_GAME_OPTIONS 6
+#define NUM_GAME_OPTIONS 7
 #define GAME_OPTION_SAVE 1
 #define GAME_OPTION_GEARS 2
-#define GAME_OPTION_TCS 3
-#define GAME_OPTION_ABS 4
-#define GAME_OPTION_LANGUAGE 5
-#define TCS_ROW_Y 0.477047f
-#define TCS_ROW_OFFSET_TIME 0.2f
-#define ABS_ROW_Y 0.539529f
-#define ABS_ROW_OFFSET_TIME 0.25f
-#define LANGUAGE_ROW_Y 0.602011f
-#define LANGUAGE_ROW_OFFSET_TIME 0.3f
+#define GAME_OPTION_HANDLING 3
+#define GAME_OPTION_TCS 4
+#define GAME_OPTION_ABS 5
+#define GAME_OPTION_LANGUAGE 6
+#define HANDLING_ROW_Y 0.464f
+#define HANDLING_ROW_OFFSET_TIME 0.18f
+#define TCS_ROW_Y 0.520f
+#define TCS_ROW_OFFSET_TIME 0.22f
+#define ABS_ROW_Y 0.576f
+#define ABS_ROW_OFFSET_TIME 0.26f
+#define LANGUAGE_ROW_Y 0.632f
+#define LANGUAGE_ROW_OFFSET_TIME 0.30f
 
 typedef struct
 {
@@ -39,6 +42,7 @@ typedef struct
 	int window;
 	UI_OBJECT *buttons[NUM_GAME_OPTIONS];
 	int gears;
+	int handling;					/* 1 = standard/arcade, 2 = simulation */
 	int tcs;
 	int abs;
 	int language;					/* index in languages[] */
@@ -50,7 +54,7 @@ void game_options_highlighted_function(UI_OBJECT *obj, int arg);
 void game_options_select_function(UI_OBJECT *obj, int arg);
 void game_options_finish(UI_OBJECT *obj, int arg);
 
-wchar_t *game_option_names[NUM_GAME_OPTIONS] = {L"Invalid", L"SAVE", L"GEARS", L"TCS", L"ABS", L"LANGUAGE"};
+wchar_t *game_option_names[NUM_GAME_OPTIONS] = {L"Invalid", L"SAVE", L"GEARS", L"HANDLING", L"TCS", L"ABS", L"LANGUAGE"};
 UI_OBJECT *game_options_screen = 0;
 UI_OBJECT *game_options_menu_bar = 0;
 UI_OBJECT *game_options_left_arrow = 0;
@@ -92,6 +96,8 @@ void initialise_ui_game_options_screens(void)
 	game_options_left_arrow = get_ui_object(game_options_screen, L"LEFTARROW");
 	game_options_right_arrow = get_ui_object(game_options_screen, L"RIGHTARROW");
 	game_options_bottom_bar = get_ui_object(game_options_screen, L"VERTICAL_BOTTOM_BAR");
+	create_extra_row_object(L"GEARS", L"HANDLING", HANDLING_ROW_Y, HANDLING_ROW_OFFSET_TIME, 0x110);
+	create_extra_row_object(L"GEARSNUMBER", L"HANDLINGNUMBER", HANDLING_ROW_Y, HANDLING_ROW_OFFSET_TIME, 0);
 	create_extra_row_object(L"GEARS", L"TCS", TCS_ROW_Y, TCS_ROW_OFFSET_TIME, 0x115);
 	create_extra_row_object(L"GEARSNUMBER", L"TCSNUMBER", TCS_ROW_Y, TCS_ROW_OFFSET_TIME, 0);
 	create_extra_row_object(L"GEARS", L"ABS", ABS_ROW_Y, ABS_ROW_OFFSET_TIME, 0x108);
@@ -114,7 +120,8 @@ void initialise_ui_game_options_screens(void)
 	}
 
 	connect_game_options(GAME_OPTION_SAVE, GAME_OPTION_GEARS);
-	connect_game_options(GAME_OPTION_GEARS, GAME_OPTION_TCS);
+	connect_game_options(GAME_OPTION_GEARS, GAME_OPTION_HANDLING);
+	connect_game_options(GAME_OPTION_HANDLING, GAME_OPTION_TCS);
 	connect_game_options(GAME_OPTION_TCS, GAME_OPTION_ABS);
 	connect_game_options(GAME_OPTION_ABS, GAME_OPTION_LANGUAGE);
 	connect_game_options(GAME_OPTION_LANGUAGE, GAME_OPTION_SAVE);
@@ -133,6 +140,7 @@ void game_options_screen_notify_function(UI_OBJECT *obj, int arg)
 		game_options.window = get_driver_profile_skill_level();
 		game_options.save = get_autosave_enabled();
 		game_options.gears = get_driver_profile_automatic_gearbox_enabled();
+		game_options.handling = get_driver_profile_driving_model() == 2 ? 2 : 1;
 		game_options.tcs = get_driver_profile_traction_control_enabled();
 		game_options.abs = get_driver_profile_anti_lock_brakes_enabled();
 		game_options.language = get_language_index(get_current_language());
@@ -231,6 +239,10 @@ void game_options_update(void)
 					safe_swprintf(text, 32, L"%s", get_text(0x114));
 				fn_set_ui_object_text[game_options.values[i]->type](game_options.values[i], text);
 				break;
+			case GAME_OPTION_HANDLING:
+				safe_swprintf(text, 32, L"%s", get_text(game_options.handling == 2 ? 0x112 : 0x111));
+				fn_set_ui_object_text[game_options.values[i]->type](game_options.values[i], text);
+				break;
 			case GAME_OPTION_TCS:
 				safe_swprintf(text, 32, L"%s", get_text(game_options.tcs ? 0x2ba : 0x2b8));
 				fn_set_ui_object_text[game_options.values[i]->type](game_options.values[i], text);
@@ -289,6 +301,10 @@ void game_options_highlighted_function(UI_OBJECT *obj, int arg)
 					break;
 				case GAME_OPTION_GEARS:
 					game_options.gears = !game_options.gears;
+					play_application_2d_sound_effect(8);
+					break;
+				case GAME_OPTION_HANDLING:
+					game_options.handling = (game_options.handling == 2) ? 1 : 2;
 					play_application_2d_sound_effect(8);
 					break;
 				case GAME_OPTION_TCS:
@@ -367,6 +383,7 @@ void game_options_finish(UI_OBJECT *obj, int arg)
 {
 	add_ui_data_item_int(get_ui_data_output_ptr(), 0x21, game_options.save);
 	add_ui_data_item_int(get_ui_data_output_ptr(), 0x1e, game_options.gears);
+	add_ui_data_item_int(get_ui_data_output_ptr(), 0x1d, game_options.handling);
 	add_ui_data_item_int(get_ui_data_output_ptr(), 0x1f, game_options.tcs);
 	add_ui_data_item_int(get_ui_data_output_ptr(), 0x20, game_options.abs);
 	add_ui_data_item_int(get_ui_data_output_ptr(), 0x22, languages[game_options.language].language);

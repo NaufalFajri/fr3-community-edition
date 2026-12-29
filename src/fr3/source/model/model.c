@@ -662,6 +662,8 @@ CAR_MODEL *create_car_model(ENTITY *en, RIGID_BODY *physics)
 		car_model->simulation_mode = 2;
 	car_model->physics = physics;
 	physics->en = en;
+	if (((CAR_ENTITY *)en->data)->control_type == CONTROL_TYPE_PLAYER && car_model->simulation_mode == 2)
+		set_car_model_gameplay_modification_flag(car_model, GAMEPLAY_MODIFICATION_INCREASE_DAMPING, 0);
 	model_initialise_car_from_database(car_model);
 	model_initialise_suspension_from_database(car_model);
 	total_interpolant = ((CAR_ENTITY *)en->data)->total_interpolant;
