@@ -90,7 +90,7 @@ The result is `buildlinux/fr3_de`. To get it onto a Linux computer:
 It runs on X11 and on Wayland desktops, there through XWayland. `SDL_VIDEO_DRIVER=wayland ./fr3_de` uses Wayland directly; on GNOME the window then has no
 title bar.
 
-On NixOS start it with `./nixos.sh`, which gets SDL 3 and the Vulkan loader from Nixpkgs. This hasn't been tested yet.
+On NixOS start it with `./nixos.sh`, which gets SDL 3 and the Vulkan loader from Nixpkgs. I might change it to Nix Flakes in the future.
 
 The included libraries need glibc 2.43 or newer, as in Ubuntu 26.04 (`ldd --version` shows yours). On an older system with glibc 2.29 or newer, delete
 `libSDL3.so.0` and `libvulkan.so.1` from the folder and install SDL 3 and the Vulkan loader from the distribution.
