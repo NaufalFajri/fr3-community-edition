@@ -1,5 +1,5 @@
 /* Frame and real-time timing: QueryPerformanceCounter, or timeGetTime on a machine without one. The original switched to timeGetTime
-   whenever the two differed by more than 2 ms, so its time could go back (fr3-re's docs/known-bugs/frame-rate-unlock.md). Original range
+   whenever the two differed by more than 2 ms, so its time could go back, which switched off the frame limiter. Original range
    0x40b010-0x40b3e1; file name unknown, names are ours. */
 
 #include <limits.h>

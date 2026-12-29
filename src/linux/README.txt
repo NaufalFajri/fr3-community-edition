@@ -1,4 +1,4 @@
-Ford Racing 3 (fr3-de) for Linux, 64-bit, with its own Vulkan renderer
+FR3 Community Edition for Linux, 64-bit, with its own Vulkan renderer
 
 You need
   - your own copy of Ford Racing 3, installed on Windows
@@ -7,8 +7,9 @@ You need
         sudo apt install mesa-vulkan-drivers
 
 Start
-  Unpack the archive. If there is no folder 3DDATA in it, copy all folders of your installed game (3DDATA, ANIMS, CONFIG and so on) into it.
-  Open a terminal in the folder and type
+  Copy all folders of your installed game (3DDATA, ANIMS, CONFIG and so on) into this folder.
+  Open a terminal in it and type
+        chmod +x fr3_de nixos.sh        (only the first time)
         ./fr3_de
   Copy it to the computer's own disk first: shared folders and USB sticks often can't run programs.
 
