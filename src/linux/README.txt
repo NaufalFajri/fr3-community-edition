@@ -15,7 +15,7 @@ Start
 
 Settings
   Resolution, window or full screen, frame rate, antialiasing and texture filtering are in the game's display options.
-  If the picture doesn't work, delete display.txt and the game starts with its defaults.
+  If the picture doesn't work, delete display.cfg and the game starts with its defaults.
 
 Wayland
   The game uses XWayland there. To use Wayland directly:

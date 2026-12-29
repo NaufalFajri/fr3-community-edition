@@ -1,5 +1,5 @@
-/* The display settings of Display Options, kept in display.txt next to the exe. Without that file the resolution is the configuration
-   program's, or the desktop's if that was never run. */
+/* The display settings of Display Options and the graphics effects, kept in display.cfg next to the exe. Without that file the resolution
+   and the effects are the configuration program's, or the desktop's resolution and all effects if that was never run. */
 
 #include <stdio.h>
 #include <string.h>
@@ -11,7 +11,8 @@
 #include <gameloop.h>
 #include <dispset.h>
 
-#define DISPLAY_SETTINGS_FILENAME "display.txt"
+#define DISPLAY_SETTINGS_FILENAME "display.cfg"
+#define OLD_DISPLAY_SETTINGS_FILENAME "display.txt"
 #define DEFAULT_MAXIMUM_FRAME_RATE 120		/* the original's */
 #define DEFAULT_ANTIALIASING ANTIALIASING_4X
 #define DEFAULT_TEXTURE_FILTERING 16
@@ -20,6 +21,11 @@ extern int application_colour_depth;
 
 static char *window_status_names[] = {"", "window", "fullscreen", "borderless"};
 static char *antialiasing_names[NUMBER_OF_ANTIALIASING_SETTINGS] = {"off", "2x", "4x", "8x", "ssaa"};
+
+#define NUMBER_OF_GRAPHICS_OPTIONS 5
+static char *graphics_option_names[NUMBER_OF_GRAPHICS_OPTIONS] = {"shadows", "reflections", "depth_of_field", "heat_haze", "bloom"};	/* bit 0 first */
+
+static void write_display_settings(void);
 
 /* After read_registry_settings. */
 void initialise_display_settings(void)
@@ -30,7 +36,11 @@ void initialise_display_settings(void)
 	int maximum_frame_rate;
 	char antialiasing[16];
 	int texture_filtering;
+	int options_read = 0;
 	FILE *file = fopen(DISPLAY_SETTINGS_FILENAME, "r");
+
+	if (!file && !rename(OLD_DISPLAY_SETTINGS_FILENAME, DISPLAY_SETTINGS_FILENAME))
+		file = fopen(DISPLAY_SETTINGS_FILENAME, "r");
 
 	application_settings.window_status = DISPLAY_FULLSCREEN;
 	application_settings.maximum_frame_rate = DEFAULT_MAXIMUM_FRAME_RATE;
@@ -53,7 +63,7 @@ void initialise_display_settings(void)
 					application_settings.window_status = i;
 			}
 		}
-		if (fscanf(file, " fps antialiasing %15s filtering %d", antialiasing, &texture_filtering) == 2)
+		if (fscanf(file, " fps antialiasing %15s filtering %dx", antialiasing, &texture_filtering) == 2)
 		{
 			int i;
 
@@ -66,15 +76,42 @@ void initialise_display_settings(void)
 			if (texture_filtering >= 1 && texture_filtering <= 16)
 				application_settings.texture_filtering = texture_filtering;
 		}
+
+		{
+			char line[80];
+			char value[16];
+			int i;
+
+			while (fgets(line, sizeof(line), file))
+			{
+				if (sscanf(line, "%15s %15s", name, value) != 2)
+					continue;
+
+				for (i = 0; i < NUMBER_OF_GRAPHICS_OPTIONS; i++)
+				{
+					if (stricmp(name, graphics_option_names[i]) || (stricmp(value, "on") && stricmp(value, "off")))
+						continue;
+					if (!stricmp(value, "on"))
+						graphics_options |= 1 << i;
+					else
+						graphics_options &= ~(1 << i);
+					options_read |= 1 << i;
+				}
+			}
+		}
+
 		fclose(file);
 	}
 	if (!application_settings.width || !application_settings.height)
 		get_desktop_size(&application_settings.width, &application_settings.height);
+	if (options_read != GRAPHICS_OPTION_ALL)
+		write_display_settings();		/* so that there is a file to edit */
 }
 
 /* Without the file (a folder that can't be written to) the settings only last until the game is closed. */
 static void write_display_settings(void)
 {
+	int i;
 	FILE *file = fopen(DISPLAY_SETTINGS_FILENAME, "w");
 
 	if (!file)
@@ -82,6 +119,10 @@ static void write_display_settings(void)
 	fprintf(file, "%d x %d %s %d fps\nantialiasing %s\nfiltering %dx\n", application_settings.width, application_settings.height,
 		window_status_names[application_settings.window_status], application_settings.maximum_frame_rate,
 		antialiasing_names[application_settings.antialiasing], application_settings.texture_filtering);
+
+	for (i = 0; i < NUMBER_OF_GRAPHICS_OPTIONS; i++)
+		fprintf(file, "%s %s\n", graphics_option_names[i], graphics_options & 1 << i ? "on" : "off");
+
 	fclose(file);
 }
 

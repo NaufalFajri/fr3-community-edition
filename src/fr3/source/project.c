@@ -47,12 +47,6 @@
 #define FORMAT_MESSAGE_FROM_SYSTEM 0x1000
 
 
-#define GRAPHICS_OPTION_DYNAMIC_SHADOWS 0x01
-#define GRAPHICS_OPTION_ENVIRONMENT_MAPPING 0x02
-#define GRAPHICS_OPTION_DEPTH_OF_FIELD 0x04
-#define GRAPHICS_OPTION_HEATHAZE 0x08
-#define GRAPHICS_OPTION_SPECULAR_BLOOM 0x10
-
 extern int application_visual_range;
 extern int movie_streaming_disabled;
 extern int movie_sound_enabled;
@@ -72,6 +66,14 @@ int application_model_detail;
 int application_colour_depth;
 unsigned char graphics_options;
 
+static void set_graphics_option(int option, int enabled)
+{
+	if (enabled)
+		graphics_options |= option;
+	else
+		graphics_options &= ~option;
+}
+
 // FUNCTION: 0x490ea0
 void read_registry_settings(void)
 {
@@ -87,7 +89,7 @@ void read_registry_settings(void)
 	int index;
 	long result;
 
-	graphics_options = 0;
+	graphics_options = GRAPHICS_OPTION_ALL;		/* 0 in the original: without the registry every effect was off */
 	application_colour_depth = 32;
 	application_model_detail = 2;
 	application_settings.network_port = 2300;
@@ -148,16 +150,10 @@ void read_registry_settings(void)
 					safe_strcpy(application_settings.network_interface, sizeof(application_settings.network_interface), (char *)data);
 
 				if (!strcmp("Dynamic Shadows", name))
-				{
-					if (*(int *)data)
-						graphics_options |= GRAPHICS_OPTION_DYNAMIC_SHADOWS;
-				}
+					set_graphics_option(GRAPHICS_OPTION_DYNAMIC_SHADOWS, *(int *)data);
 
 				if (!strcmp("Environment Mapping", name))
-				{
-					if (*(int *)data)
-						graphics_options |= GRAPHICS_OPTION_ENVIRONMENT_MAPPING;
-				}
+					set_graphics_option(GRAPHICS_OPTION_ENVIRONMENT_MAPPING, *(int *)data);
 
 				if (!strcmp("Model Detail Level", name))
 				{
@@ -200,22 +196,13 @@ void read_registry_settings(void)
 				}
 
 				if (!strcmp("Depth of Field", name))
-				{
-					if (*(int *)data)
-						graphics_options |= GRAPHICS_OPTION_DEPTH_OF_FIELD;
-				}
+					set_graphics_option(GRAPHICS_OPTION_DEPTH_OF_FIELD, *(int *)data);
 
 				if (!strcmp("Heathaze", name))
-				{
-					if (*(int *)data)
-						graphics_options |= GRAPHICS_OPTION_HEATHAZE;
-				}
+					set_graphics_option(GRAPHICS_OPTION_HEATHAZE, *(int *)data);
 
 				if (!strcmp("Specular Bloom", name))
-				{
-					if (*(int *)data)
-						graphics_options |= GRAPHICS_OPTION_SPECULAR_BLOOM;
-				}
+					set_graphics_option(GRAPHICS_OPTION_SPECULAR_BLOOM, *(int *)data);
 				break;
 			}
 
