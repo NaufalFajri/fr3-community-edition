@@ -3079,12 +3079,16 @@ int get_car_model_automatic_gearbox_enabled(CAR_MODEL *car_model)
 // FUNCTION: 0x512990
 int get_car_model_traction_control_enabled(CAR_MODEL *car_model)
 {
+	if (CAR_DATA(car_model)->control_type == 5)
+		return get_driver_profile_traction_control_enabled() != 0;
 	return CAR_DATABASE(car_model)->gearbox->anti_wheelspin != 0;
 }
 
 // FUNCTION: 0x5129c0
 int get_car_model_anti_lock_brakes_enabled(CAR_MODEL *car_model)
 {
+	if (CAR_DATA(car_model)->control_type == 5)
+		return get_driver_profile_anti_lock_brakes_enabled() != 0;
 	return current_model.gearbox_data->anti_wheelskid != 0;
 }
 
