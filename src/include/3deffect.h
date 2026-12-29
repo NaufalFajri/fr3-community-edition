@@ -31,6 +31,7 @@ extern void set_depth_of_field_strength(float strength);
 extern void set_depth_of_field_depth(float depth);
 extern void draw_screen_copy(SCREEN_RECTANGLE *source, SCREEN_RECTANGLE *offset, SCREEN_RECTANGLE *destination, RGB_COLOUR colour);
 extern void clear_screen_copy(RGB_COLOUR colour);
+extern void invalidate_screen_copy(void);
 extern void enable_bloom(void);
 extern void disable_bloom(void);
 extern void draw_bloom(RGB_COLOUR bloom_colour);

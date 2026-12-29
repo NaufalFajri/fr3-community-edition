@@ -17,6 +17,7 @@
 #include <winmain.h>
 #include <mpegsimp.h>
 #include <filesys.h>
+#include <obj044.h>
 
 HANDLE WINAPI CreateFileA(LPCSTR lpFileName, DWORD dwDesiredAccess, DWORD dwShareMode, void *lpSecurityAttributes,
 	DWORD dwCreationDisposition, DWORD dwFlagsAndAttributes, HANDLE hTemplateFile);
@@ -162,6 +163,7 @@ void *load_file_to_memory(MEMORY_POOL pool, const char *filename, MEMORY_FILE *m
 		FILE *fp = safe_fopen(filename, "rb");
 
 		fread(data, 1, size, fp);
+		update_loading_screen_display();
 		if (mfp)
 		{
 			mfp->length = size;
@@ -221,6 +223,7 @@ void *safe_mopen_function(MEMORY_POOL pool, const char *filename, MEMORY_FILE *m
 				inflate(&stream, Z_NO_FLUSH);
 			}
 			total += length;
+			update_loading_screen_display();
 		}
 
 		inflate(&stream, Z_FINISH);
@@ -256,6 +259,7 @@ void *safe_readonly_mopen(const char *filename)
 		set_error_location(__FILE__, __LINE__, 0);
 		error_printf("safe_readonly_mopen Error (%s) - Movie Streaming Currently In Progress", filename);
 	}
+	update_loading_screen_display();
 	return memory_map_file(filename);
 }
 
@@ -363,6 +367,7 @@ FILE *safe_fopen(const char *filename, const char *mode)
 		set_error_location(__FILE__, __LINE__, 0);
 		error_printf("safe_fopen Error (%s) - Movie Streaming Currently In Progress", filename);
 	}
+	update_loading_screen_display();
 	fp = fopen(filename, mode);
 	if (!fp)
 	{

@@ -201,6 +201,13 @@ void deinitialise_3d_special_effects_system(void)
 	release_depth_of_field_textures();
 }
 
+static int screen_copy_valid = 0;
+
+void invalidate_screen_copy(void)
+{
+	screen_copy_valid = 0;
+}
+
 /* Draws the active effects and, last, a screen transition. */
 // FUNCTION: 0x44ade0
 void draw_3d_special_effects(float delta_time)
@@ -214,8 +221,14 @@ void draw_3d_special_effects(float delta_time)
 			update_heat_haze(delta_time);
 			draw_heat_haze();
 		}
-		draw_frame_buffer_animation();
-		draw_fullscreen_effect(screen_effect, 0, 1, 0, 0, EFFECT_SURFACE_SCREEN, EFFECT_SURFACE_1, 0);
+		if (!get_render_target())
+		{
+			if (screen_copy_valid)
+				draw_frame_buffer_animation();
+			else
+				screen_copy_valid = 1;
+			draw_fullscreen_effect(screen_effect, 0, 1, 0, 0, EFFECT_SURFACE_SCREEN, EFFECT_SURFACE_1, 0);
+		}
 	}
 }
 
@@ -1045,7 +1058,7 @@ void draw_screen_copy(SCREEN_RECTANGLE *source, SCREEN_RECTANGLE *offset, SCREEN
 	set_d3d_texture_stage_state_without_flush(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
 	set_d3d_texture_stage_state_without_flush(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
 	set_d3d_texture_stage_state_without_flush(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
 	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
 	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
 	set_d3d_texture_stage_state_without_flush(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
@@ -1057,6 +1070,8 @@ void draw_screen_copy(SCREEN_RECTANGLE *source, SCREEN_RECTANGLE *offset, SCREEN
 	set_d3d_sampler_state_without_flush(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 	set_d3d_render_state_without_flush(D3DRS_ALPHATESTENABLE, 0);
 	set_d3d_alpha_fog_zbuffer(alpha_blend, 0, 0, 0);
+	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+	set_d3d_texture_stage_state_without_flush(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
 	set_d3d_render_state_without_flush(D3DRS_ALPHATESTENABLE, 0);
 	set_d3d_render_state_without_flush(D3DRS_SPECULARENABLE, 0);
 	draw_textured_flat_polygon(polygon, *(unsigned long *)&colour, *(unsigned long *)&specular);

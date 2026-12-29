@@ -5,5 +5,6 @@
 extern int begin_loading_screen_display(int (*fn)(void));
 extern int end_loading_screen_display(void);
 extern int get_loading_screen_displayed(void);
+extern void update_loading_screen_display(void);
 
 #endif

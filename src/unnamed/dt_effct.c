@@ -145,6 +145,8 @@ void start_director_camera_transition(ENTITY *director)
 		case 3:
 		case 7:
 			set_transition_state(2);
+			((DIRECTOR_ENTITY *)director->data)->motion_blur_value = 0.85f;
+			((DIRECTOR_ENTITY *)director->data)->motion_blur = 1;
 			break;
 		case 4:
 		case 5:

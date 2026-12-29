@@ -201,8 +201,8 @@ void set_active_camera_for_director(ENTITY *director, ENTITY *camera, int instan
 			}
 			else
 			{
-				start_director_camera_transition(director);
 				((DIRECTOR_ENTITY *)director->data)->motion_blur = 0;
+				start_director_camera_transition(director);
 			}
 		}
 	}

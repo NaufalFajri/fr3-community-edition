@@ -21,6 +21,7 @@
 #include <car.h>
 #include <vibrate.h>
 #include <obj044.h>
+#include <ui_load.h>
 #include <net.h>
 #include <appnet.h>
 #include <cr_ai.h>
@@ -116,6 +117,7 @@ void gameloop(void)
 			}
 			update_entities(ENTITY_SUB_TYPE_UPDATE_SOUND_EFFECT);
 			update_car_sounds();
+			draw_loading_screen_fade();
 			end_graphics_frame();
 			end_gameloop();
 		}

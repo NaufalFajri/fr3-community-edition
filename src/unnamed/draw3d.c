@@ -48,6 +48,7 @@
 #include <3dvisib.h>
 #include <d3dcaps.h>
 #include <dt_effct.h>
+#include <transit.h>
 #include <trackutl.h>
 #include <en_draw.h>
 #include <renderxt.h>
@@ -683,6 +684,7 @@ void draw_application_3d_special_effect_layers(void)
 	for (player_index = 0; player_index < MAX_PLAYERS; player_index++)
 	{
 		int dof_active = 0;
+		float motion_blur = 0.0f;
 		APPLICATION_RENDER_SETTINGS *render_info = &application_render_setting_table[player_index][RENDER_TARGET_MAIN];
 		ENTITY *director = get_director_entity(session, player_index);
 
@@ -701,6 +703,10 @@ void draw_application_3d_special_effect_layers(void)
 			}
 			else
 				set_3d_effects_inactive(2);
+			if (player_index == 0 && director && get_director_camera_motion_blur(director, &motion_blur) == 1)
+				set_transition_value(CLAMP(motion_blur * 0.75f, 0.0f, 0.75f));
+			else
+				set_transition_value(0.0f);
 			if (begin_rendering_system())
 			{
 				draw_3d_special_effects(game_delta_time);

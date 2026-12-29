@@ -96,6 +96,7 @@ void initialise_game_systems(void)
 	initialise_ui_screens();
 	load_frontend_sounds();
 	end_loading_screen_display();
+	start_loading_screen_fade();
 }
 
 // FUNCTION: 0x51cb60
