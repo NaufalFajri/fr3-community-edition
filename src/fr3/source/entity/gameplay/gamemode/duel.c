@@ -12,6 +12,7 @@
 #include <ai_track.h>
 #include <huditems.h>
 #include <hud.h>
+#include <snd_init.h>
 #include <obj438.h>
 #include <gameplay.h>
 #include <gf_funcs.h>
@@ -145,7 +146,10 @@ void duel_per_lap(ENTITY *sender)
 				notify_entity(MESSAGE_TYPE_GAMEPLAY_END_RACE, get_gameplay_entity(), get_gameplay_entity());
 			}
 			else
+			{
 				gameplay_lap(sender, duel_data.number_of_cars - duel_data.number_of_players);
+				play_application_ingame_2d_sound_effect(SOUND_EFFECT_2D_TYPE_UI_CLOCK);
+			}
 		}
 		else
 		{

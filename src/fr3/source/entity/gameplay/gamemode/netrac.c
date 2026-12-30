@@ -14,6 +14,7 @@
 #include <gp_misc.h>
 #include <huditems.h>
 #include <hud.h>
+#include <snd_init.h>
 #include <obj438.h>
 #include <dr_funcs.h>
 #include <obj514.h>
@@ -253,6 +254,8 @@ void network_race_lap(ENTITY *car)
 			if (network_race.connection_type == NETWORK_CONNECTION_SERVER)
 				notify_entity(MESSAGE_TYPE_GAMEPLAY_END_RACE, get_gameplay_entity(), get_gameplay_entity());
 		}
+		else if (control_type == 5)
+			play_application_ingame_2d_sound_effect(SOUND_EFFECT_2D_TYPE_UI_CLOCK);
 		switch (network_race.connection_type)
 		{
 			default:

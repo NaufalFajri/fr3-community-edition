@@ -21,6 +21,7 @@
 #include <fader.h>
 #include <huditems.h>
 #include <hud.h>
+#include <snd_init.h>
 #include <director.h>
 #include <soundeff.h>
 #include <bh_prcv.h>
@@ -252,6 +253,8 @@ void relay_per_lap(ENTITY *sender)
 	gameplay_update_best_lap(sender);
 	car_finished = gameplay_lap(sender, relay_data.number_of_laps);
 	((CAR_ENTITY *)sender->data)->finished_flag = car_finished;
+	if (CAR_PLAYER_ID(sender) == 0 && car_finished != 1)
+		play_application_ingame_2d_sound_effect(SOUND_EFFECT_2D_TYPE_UI_CLOCK);
 	if (car_finished == 1)
 	{
 		int player_index;

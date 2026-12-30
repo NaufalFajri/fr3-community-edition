@@ -214,6 +214,8 @@ void raceline_per_lap(ENTITY *sender)
 	{
 		finished = gameplay_lap(sender, raceline_data.number_of_laps);
 		((CAR_ENTITY *)sender->data)->finished_flag = finished;
+		if (sender == raceline_data.player_one && finished != 1)
+			play_application_ingame_2d_sound_effect(SOUND_EFFECT_2D_TYPE_UI_CLOCK);
 		if (finished == 1)
 		{
 			int position = ((CAR_ENTITY *)sender->data)->position;
