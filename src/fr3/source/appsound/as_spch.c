@@ -380,6 +380,8 @@ void play_application_speech_laps_to_go(int laps)
 {
 	if (laps == 1)
 		play_application_ingame_speech(SPEECH_EVENT_TYPE_LAPS_TO_GO_FINAL, 0);
+	else if (laps >= 2 && laps <= 8)
+		play_application_ingame_speech(SPEECH_EVENT_TYPE_LAPS_TO_GO_2 + (laps - 2), 0);
 }
 
 // FUNCTION: 0x51dce0

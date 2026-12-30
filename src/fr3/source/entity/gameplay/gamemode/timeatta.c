@@ -90,6 +90,7 @@ void timeattack_per_lap(ENTITY *sender)
 
 			get_formatted_time_from_float_seconds(previous_lap_time, buffer);
 			hud_show_two_messages(get_text(0x313), buffer);
+			play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_LAP_RECORD, 0);
 			timeattack_data.required_time = previous_lap_time;
 			new_record = 1;
 		}

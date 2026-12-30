@@ -24,6 +24,7 @@
 #include <ai_track.h>
 #include <gd_funcs.h>
 #include <hud.h>
+#include <as_spch.h>
 #include <dr_funcs.h>
 #include <gameplay.h>
 #include <controls.h>
@@ -202,7 +203,11 @@ void raceline_per_lap(ENTITY *sender)
 		float lap_time = ((CAR_ENTITY *)raceline_data.player_one->data)->lap_time;
 
 		if (best_lap_time == 0.0f || lap_time < best_lap_time)
+		{
+			if (best_lap_time > 0.0f)
+				play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_LAP_RECORD, 0);
 			((CAR_ENTITY *)sender->data)->best_lap_time = lap_time;
+		}
 	}
 	finished = ((CAR_ENTITY *)sender->data)->finished_flag;
 	if (!finished)

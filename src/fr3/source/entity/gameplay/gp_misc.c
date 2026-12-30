@@ -27,6 +27,7 @@
 #include <gd_funcs.h>
 #include <app3d.h>
 #include <hud.h>
+#include <as_spch.h>
 #include <huditems.h>
 #include <spline.h>
 #include <cr_ai.h>
@@ -568,6 +569,10 @@ void gameplay_update_best_lap(ENTITY *car_en)
 		best_lap_time = ((CAR_ENTITY *)car_en->data)->best_lap_time;
 		lap_time = ((CAR_ENTITY *)car_en->data)->lap_time;
 		if (best_lap_time == 0.0f || lap_time < best_lap_time)
+		{
+			if (best_lap_time > 0.0f)
+				play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_LAP_RECORD, 0);
 			((CAR_ENTITY *)car_en->data)->best_lap_time = lap_time;
+		}
 	}
 }

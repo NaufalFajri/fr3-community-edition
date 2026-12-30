@@ -171,7 +171,12 @@ void relay_per_frame(void)
 				int control_type = ((CAR_ENTITY *)relay_data.current_car[team]->data)->control_type;
 
 				if (control_type == CONTROL_TYPE_PLAYER_ACTIVE)
-					play_application_ingame_speech(0x6d, 0);
+				{
+					if (relay_data.time_remaining[team] >= relay_data.handover_time_limit * 0.5f)
+						play_application_ingame_speech(SPEECH_EVENT_TYPE_RELAY_PERFECT_BATON, 0);
+					else
+						play_application_ingame_speech(SPEECH_EVENT_TYPE_RELAY_GOOD_BATON, 0);
+				}
 				relay_hand_over(team);
 			}
 		}

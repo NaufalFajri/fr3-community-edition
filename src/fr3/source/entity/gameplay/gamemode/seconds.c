@@ -20,6 +20,7 @@
 #include <gp_misc.h>
 #include "../../../database/db_car.h"
 #include <hud.h>
+#include <as_spch.h>
 #include <gd_funcs.h>
 #include <huditems.h>
 #include <bonus.h>
@@ -152,6 +153,7 @@ void seconds_out_per_frame(void)
 	if (seconds_out_data.time_remaining == 0.0f)
 	{
 		hud_show_message(get_text(0x22a));
+		play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_OUT_OF_TIME, 0);
 		seconds_out_data.won = 1;
 		notify_entity(MESSAGE_TYPE_GAMEPLAY_END_RACE, get_gameplay_entity(), get_gameplay_entity());
 	}

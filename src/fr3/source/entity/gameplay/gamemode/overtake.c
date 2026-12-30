@@ -164,6 +164,7 @@ void overtake_per_frame(void)
 	}
 	if (overtake_data.time_remaining == 0.0f)
 	{
+		play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_OUT_OF_TIME, 0);
 		overtake_data.won = 1;
 		notify_entity(MESSAGE_TYPE_GAMEPLAY_END_RACE, get_gameplay_entity(), get_gameplay_entity());
 	}

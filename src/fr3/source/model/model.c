@@ -10,6 +10,7 @@
 #include <ent_data.h>
 #include <linklist.h>
 #include <hud.h>
+#include <as_spch.h>
 #include <vector.h>
 #include <matrix.h>
 #include <gd_funcs.h>
@@ -896,25 +897,37 @@ void update_super_start(CAR_MODEL *car_model)
 			{
 				start_car_model_super_start(car_model, 4);
 				if (CAR_DATA(car_model)->control_type == CONTROL_TYPE_PLAYER)
+				{
 					set_hud_super_start_text(car->controller, 0x32f);
+					play_application_speech_start(4);
+				}
 			}
 			else if (difference <= super_start_good_range)
 			{
 				start_car_model_super_start(car_model, 1);
 				if (CAR_DATA(car_model)->control_type == CONTROL_TYPE_PLAYER)
+				{
 					set_hud_super_start_text(car->controller, 0x330);
+					play_application_speech_start(1);
+				}
 			}
 			else if (rpm < -super_start_good_range)
 			{
 				start_car_model_super_start(car_model, 3);
 				if (CAR_DATA(car_model)->control_type == CONTROL_TYPE_PLAYER)
+				{
 					set_hud_super_start_text(car->controller, 0x332);
+					play_application_speech_start(3);
+				}
 			}
 			else
 			{
 				start_car_model_super_start(car_model, 2);
 				if (CAR_DATA(car_model)->control_type == CONTROL_TYPE_PLAYER)
+				{
 					set_hud_super_start_text(car->controller, 0x331);
+					play_application_speech_start(2);
+				}
 			}
 		}
 		if (car_model->super_start_type > 0 && car_model->super_start_type < 5)

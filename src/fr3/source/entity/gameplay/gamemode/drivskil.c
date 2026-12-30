@@ -135,6 +135,7 @@ void driving_skills_per_frame(void)
 	if (driving_skills_data.time_remaining == 0.0f)
 	{
 		hud_show_message(get_text(0x22a));
+		play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_OUT_OF_TIME, 0);
 		driving_skills_data.won = 1;
 		notify_entity(MESSAGE_TYPE_GAMEPLAY_END_RACE, get_gameplay_entity(), get_gameplay_entity());
 	}
