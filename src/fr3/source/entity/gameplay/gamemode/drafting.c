@@ -192,8 +192,12 @@ void drafting_draft_car(ENTITY *sender, ENTITY *target, float strength)
 						drafting_data.next_car++;
 						drafting_data.target = gameplay_setup_next_car(drafting_data.player_one, drafting_data.next_car, distance, 1);
 						drafting_car_drafted();
-						if (drafting_data.number_of_cars_drafted > 0 && drafting_data.number_of_cars_drafted <= 4)
-							play_application_ingame_speech(0x5d, 0);
+						if (!drafting_data.target)
+							play_application_ingame_speech(SPEECH_EVENT_TYPE_DRAFT_PERFECT_DRAFT, 0);
+						else if (drafting_data.number_of_cars_drafted >= 1 && drafting_data.number_of_cars_drafted <= 4)
+							play_application_ingame_speech(SPEECH_EVENT_TYPE_DRAFT_1_DOWN + drafting_data.number_of_cars_drafted - 1, 0);
+						else
+							play_application_ingame_speech(SPEECH_EVENT_TYPE_GM_MISC_TIME_EXTENSION, 0);
 						play_application_ingame_2d_sound_effect(11);
 					}
 				}
@@ -232,7 +236,6 @@ void drafting_car_drafted(void)
 		float_to_int(drafting_data.bonus_time, &time);
 		safe_swprintf(buffer, 32, L"+%d %s", time, get_text(0x30f));
 		hud_show_two_messages(get_text(0x312), buffer);
-		play_application_ingame_speech(0x5d, 0);
 		drafting_data.time_remaining += drafting_data.bonus_time;
 		drafting_data.drafting_time = DRAFTING_TIME;
 		drafting_data.delay = 1.0f;
