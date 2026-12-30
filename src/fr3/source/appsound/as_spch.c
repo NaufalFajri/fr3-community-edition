@@ -108,7 +108,11 @@ void initialise_application_speech(void)
 		application_speech_bank = load_speech_bank_file(directory, name);
 
 		for (loop = SPEECH_SAMPLE_INVALID + 1; loop < NUM_SPEECH_EVENTS; loop++)
+		{
 			application_speech[loop] = find_speech(application_speech_bank, speech_event_type_names[loop]);
+			if (application_speech[loop].type != SOUND_BANK_TYPE_INVALID)
+				load_speech(application_speech[loop]);
+		}
 
 		application_speech_loaded = 1;
 	}
@@ -149,8 +153,6 @@ void play_application_direct_speech(int speech)
 {
 	if (!application_speech_loaded)
 		return;
-	if (get_speech_playing())
-		stop_speech();
 	play_speech(application_speech[speech]);
 }
 
@@ -162,11 +164,7 @@ void play_application_ingame_speech(int speech, int always)
 	if (get_replay_mode() == 3)
 		return;
 	if (always || get_gameflow_gameflow_type() != 3)
-	{
-		if (get_speech_playing())
-			stop_speech();
 		play_speech(application_speech[speech]);
-	}
 }
 
 // FUNCTION: 0x51d8d0

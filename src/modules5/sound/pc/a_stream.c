@@ -1,64 +1,468 @@
-/* \modules5\sound\pc\a_stream.c: audio streams, WAV files streamed from disk by DirectMusic. Used for the speech. */
+/* \modules5\sound\pc\a_stream.c: audio streams (speech WAV files).
+   Replaces legacy DirectMusic 8 with a DirectSound 8 + in-memory MS-ADPCM/PCM WAV decoder
+   for zero-latency playback on Windows and full compatibility under Wine. */
 
 #include <string.h>
+#include <stdio.h>
+#include <windows.h>
+#include <mmreg.h>
+#include <dsound.h>
 #include <safemem.h>
 #include <files.h>
 #include <debug.h>
-#include <dxerror.h>
-#include <winmain.h>
-#include <wstring.h>
-#include <mmreg.h>
-#include <dmusici.h>
 #include <soundsys.h>
 #include <a_stream.h>
 
-#define CHUNK_ID_FMT 0x20746d66
-#define CHUNK_ID_FACT 0x74636166
+extern IDirectSound8 *direct_sound;
+extern int sound_volume_table[256];
 
-#define STREAM_VOLUME_OFFSET 1000
+HANDLE WINAPI GetProcessHeap(void);
+void *WINAPI HeapAlloc(HANDLE hHeap, DWORD dwFlags, size_t dwBytes);
+BOOL WINAPI HeapFree(HANDLE hHeap, DWORD dwFlags, void *lpMem);
+
+#define CHUNK_ID_RIFF 0x46464952
+#define CHUNK_ID_WAVE 0x45564157
+#define CHUNK_ID_FMT  0x20746d66
+#define CHUNK_ID_FACT 0x74636166
+#define CHUNK_ID_DATA 0x61746164
 
 struct AUDIO_STREAM_SEGMENT_STRUCT
 {
-	IDirectMusicSegment8 *segment;
-	MUSIC_TIME start_point;
+	unsigned char *raw_data;
+	unsigned int raw_size;
+	DWORD pause_position;
 	struct AUDIO_STREAM_SEGMENT_STRUCT *prev;
 	struct AUDIO_STREAM_SEGMENT_STRUCT *next;
 };
 
+#define MAX_ACTIVE_SPEECH_VOICES 8
+
+typedef struct
+{
+	IDirectSoundBuffer *buffer;
+	AUDIO_STREAM_SEGMENT *segment;
+	unsigned int order;
+} ACTIVE_SPEECH_VOICE;
+
 struct AUDIO_STREAM_STRUCT
 {
-	IDirectMusicPerformance8 *performance;
-	IDirectMusicLoader8 *loader;
-	IDirectMusicSegmentState8 *segment_state;
-	HANDLE event;
+	ACTIVE_SPEECH_VOICE active[MAX_ACTIVE_SPEECH_VOICES];
+	unsigned int next_order;
 	AUDIO_STREAM_SEGMENT *segments;
-	wchar_t filename[256];
+	AUDIO_STREAM_SEGMENT *playing;
+	int volume_db;
 	struct AUDIO_STREAM_STRUCT *prev;
 	struct AUDIO_STREAM_STRUCT *next;
 };
 
-typedef struct
-{
-	DWORD id;
-	DWORD size;
-} CHUNK_HEADER;
-
-typedef struct
-{
-	DWORD number_of_samples;
-} FACT_CHUNK;
-
-int initialise_audio_stream_performance(AUDIO_STREAM *stream);
-void deinitialise_audio_stream_performance(AUDIO_STREAM *stream);
-void release_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment);
-void set_audio_stream_segment_length(char *filename, IDirectMusicSegment8 *segment, IDirectMusicPerformance8 *performance);
-MUSIC_TIME get_paused_start_point(MUSIC_TIME time, MUSIC_TIME start_time, MUSIC_TIME start_point, MUSIC_TIME loop_start,
-	MUSIC_TIME loop_end, MUSIC_TIME length, DWORD repeats);
-void add_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment);
-
 MEMORY_POOL audio_stream_memory_pool = NO_MEMORY_POOL;
 AUDIO_STREAM *audio_streams = 0;
 int audio_stream_system_initialised = 0;
+
+static const int ms_adpcm_adapt_table[16] =
+{
+	230, 230, 230, 230, 307, 409, 512, 614,
+	768, 614, 512, 409, 307, 230, 230, 230
+};
+
+static const short ms_adpcm_default_coef[7][2] =
+{
+	{ 256,    0 },
+	{ 512, -256 },
+	{   0,    0 },
+	{ 192,   64 },
+	{ 240,    0 },
+	{ 460, -208 },
+	{ 392, -232 }
+};
+
+static unsigned short read_u16(const unsigned char *p)
+{
+	return (unsigned short)(p[0] | (p[1] << 8));
+}
+
+static short read_s16(const unsigned char *p)
+{
+	return (short)read_u16(p);
+}
+
+static unsigned int read_u32(const unsigned char *p)
+{
+	return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static short clamp_s16(int v)
+{
+	if (v > 32767)
+		return 32767;
+	if (v < -32768)
+		return -32768;
+	return (short)v;
+}
+
+static short *decode_wav_to_pcm16(const unsigned char *wav, unsigned int wav_size, WAVEFORMATEX *out_wfx, unsigned int *out_bytes)
+{
+	const unsigned char *fmt_ptr = 0;
+	unsigned int fmt_size = 0;
+	const unsigned char *data_ptr = 0;
+	unsigned int data_size = 0;
+	unsigned int fact_samples = 0;
+	unsigned int pos;
+	unsigned short format_tag;
+	unsigned short channels;
+	unsigned int sample_rate;
+	unsigned short block_align;
+	unsigned short bits_per_sample;
+	short *pcm = 0;
+	unsigned int pcm_bytes = 0;
+
+	if (!wav || wav_size < 12)
+		return 0;
+	if (read_u32(wav) != CHUNK_ID_RIFF || read_u32(wav + 8) != CHUNK_ID_WAVE)
+		return 0;
+
+	pos = 12;
+	while (pos + 8 <= wav_size)
+	{
+		unsigned int id = read_u32(wav + pos);
+		unsigned int sz = read_u32(wav + pos + 4);
+		pos += 8;
+		if (pos + sz > wav_size)
+			sz = wav_size - pos;
+
+		if (id == CHUNK_ID_FMT)
+		{
+			fmt_ptr = wav + pos;
+			fmt_size = sz;
+		}
+		else if (id == CHUNK_ID_FACT && sz >= 4)
+		{
+			fact_samples = read_u32(wav + pos);
+		}
+		else if (id == CHUNK_ID_DATA)
+		{
+			data_ptr = wav + pos;
+			data_size = sz;
+		}
+		pos += sz + (sz & 1);
+	}
+
+	if (!fmt_ptr || fmt_size < 16 || !data_ptr || data_size == 0)
+		return 0;
+
+	format_tag = read_u16(fmt_ptr + 0);
+	channels = read_u16(fmt_ptr + 2);
+	sample_rate = read_u32(fmt_ptr + 4);
+	block_align = read_u16(fmt_ptr + 12);
+	bits_per_sample = read_u16(fmt_ptr + 14);
+
+	if (channels < 1 || channels > 2 || sample_rate == 0)
+		return 0;
+
+	if (format_tag == 1)
+	{
+		if (bits_per_sample == 16)
+		{
+			pcm_bytes = data_size & ~1u;
+			pcm = (short *)HeapAlloc(GetProcessHeap(), 0, pcm_bytes);
+			if (!pcm)
+				return 0;
+			memcpy(pcm, data_ptr, pcm_bytes);
+		}
+		else if (bits_per_sample == 8)
+		{
+			unsigned int i;
+
+			pcm_bytes = data_size * 2;
+			pcm = (short *)HeapAlloc(GetProcessHeap(), 0, pcm_bytes);
+			if (!pcm)
+				return 0;
+			for (i = 0; i < data_size; i++)
+				pcm[i] = (short)(((int)data_ptr[i] - 128) << 8);
+		}
+		else
+			return 0;
+	}
+	else if (format_tag == 2)
+	{
+		unsigned short samples_per_block;
+		unsigned short num_coef;
+		short coef[16][2];
+		unsigned int num_blocks;
+		unsigned int max_frames;
+		unsigned int out_samples = 0;
+		unsigned int max_out_samples;
+		unsigned int b;
+		unsigned int i;
+
+		if (block_align < (unsigned short)(7 * channels) || fmt_size < 22)
+			return 0;
+		samples_per_block = read_u16(fmt_ptr + 18);
+		num_coef = read_u16(fmt_ptr + 20);
+		if (num_coef == 0 || num_coef > 16 || fmt_size < (unsigned int)(22 + num_coef * 4))
+		{
+			num_coef = 7;
+			for (i = 0; i < 7; i++)
+			{
+				coef[i][0] = ms_adpcm_default_coef[i][0];
+				coef[i][1] = ms_adpcm_default_coef[i][1];
+			}
+		}
+		else
+		{
+			for (i = 0; i < num_coef; i++)
+			{
+				coef[i][0] = read_s16(fmt_ptr + 22 + i * 4);
+				coef[i][1] = read_s16(fmt_ptr + 22 + i * 4 + 2);
+			}
+		}
+		if (samples_per_block == 0)
+			samples_per_block = (unsigned short)(((block_align - 7 * channels) * 2) / channels + 2);
+
+		num_blocks = (data_size + block_align - 1) / block_align;
+		max_frames = num_blocks * samples_per_block;
+		max_out_samples = max_frames * channels;
+		pcm = (short *)HeapAlloc(GetProcessHeap(), 0, max_out_samples * sizeof(short));
+		if (!pcm)
+			return 0;
+
+		for (b = 0; b < num_blocks; b++)
+		{
+			const unsigned char *blk = data_ptr + b * block_align;
+			unsigned int blk_len = data_size - b * block_align;
+			int pred_idx[2];
+			int delta[2];
+			int samp1[2];
+			int samp2[2];
+			unsigned int p = 0;
+			int c;
+			unsigned int byte_idx;
+			int ch_turn = 0;
+			unsigned int block_frames = 0;
+
+			if (blk_len > block_align)
+				blk_len = block_align;
+			if (blk_len < (unsigned int)(7 * channels))
+				break;
+
+			for (c = 0; c < channels; c++)
+			{
+				pred_idx[c] = blk[p++];
+				if (pred_idx[c] >= num_coef)
+					pred_idx[c] = 0;
+			}
+			for (c = 0; c < channels; c++)
+			{
+				delta[c] = read_s16(blk + p);
+				p += 2;
+			}
+			for (c = 0; c < channels; c++)
+			{
+				samp1[c] = read_s16(blk + p);
+				p += 2;
+			}
+			for (c = 0; c < channels; c++)
+			{
+				samp2[c] = read_s16(blk + p);
+				p += 2;
+			}
+
+			for (c = 0; c < channels; c++)
+				if (out_samples < max_out_samples)
+					pcm[out_samples++] = clamp_s16(samp2[c]);
+			for (c = 0; c < channels; c++)
+				if (out_samples < max_out_samples)
+					pcm[out_samples++] = clamp_s16(samp1[c]);
+			block_frames = 2;
+
+			for (byte_idx = p; byte_idx < blk_len && block_frames < samples_per_block; byte_idx++)
+			{
+				int nibs[2];
+				int n;
+
+				nibs[0] = (blk[byte_idx] >> 4) & 0x0f;
+				nibs[1] = blk[byte_idx] & 0x0f;
+
+				for (n = 0; n < 2 && block_frames < samples_per_block; n++)
+				{
+					int nib = nibs[n];
+					int signed_nib = (nib >= 8) ? (nib - 16) : nib;
+					int ch = ch_turn;
+					int predicted = ((samp1[ch] * coef[pred_idx[ch]][0]) + (samp2[ch] * coef[pred_idx[ch]][1])) / 256;
+					int sample = clamp_s16(predicted + signed_nib * delta[ch]);
+
+					samp2[ch] = samp1[ch];
+					samp1[ch] = sample;
+					delta[ch] = (ms_adpcm_adapt_table[nib] * delta[ch]) / 256;
+					if (delta[ch] < 16)
+						delta[ch] = 16;
+
+					if (out_samples < max_out_samples)
+						pcm[out_samples++] = (short)sample;
+
+					ch_turn++;
+					if (ch_turn >= channels)
+					{
+						ch_turn = 0;
+						block_frames++;
+					}
+				}
+			}
+		}
+
+		if (fact_samples > 0 && fact_samples * channels < out_samples)
+			out_samples = fact_samples * channels;
+		pcm_bytes = out_samples * sizeof(short);
+	}
+	else
+		return 0;
+
+	if (pcm_bytes == 0)
+	{
+		HeapFree(GetProcessHeap(), 0, pcm);
+		return 0;
+	}
+
+	memset(out_wfx, 0, sizeof(*out_wfx));
+	out_wfx->wFormatTag = WAVE_FORMAT_PCM;
+	out_wfx->nChannels = channels;
+	out_wfx->nSamplesPerSec = sample_rate;
+	out_wfx->wBitsPerSample = 16;
+	out_wfx->nBlockAlign = (WORD)(channels * 2);
+	out_wfx->nAvgBytesPerSec = sample_rate * out_wfx->nBlockAlign;
+	*out_bytes = pcm_bytes;
+	return pcm;
+}
+
+static void release_active_voice(ACTIVE_SPEECH_VOICE *voice)
+{
+	if (voice && voice->buffer)
+	{
+		voice->buffer->lpVtbl->Stop(voice->buffer);
+		voice->buffer->lpVtbl->Release(voice->buffer);
+		voice->buffer = 0;
+		voice->segment = 0;
+		voice->order = 0;
+	}
+}
+
+static void release_stream_buffer(AUDIO_STREAM *stream)
+{
+	int i;
+
+	if (!stream)
+		return;
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
+		release_active_voice(&stream->active[i]);
+}
+
+static void reap_finished_voices(AUDIO_STREAM *stream)
+{
+	int i;
+
+	if (!stream)
+		return;
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
+	{
+		if (stream->active[i].buffer)
+		{
+			DWORD status = 0;
+
+			if (stream->active[i].buffer->lpVtbl->GetStatus(stream->active[i].buffer, &status) < 0 || !(status & DSBSTATUS_PLAYING))
+				release_active_voice(&stream->active[i]);
+		}
+	}
+}
+
+static int find_free_voice_slot(AUDIO_STREAM *stream)
+{
+	int i;
+	int oldest = 0;
+
+	reap_finished_voices(stream);
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
+	{
+		if (!stream->active[i].buffer)
+			return i;
+		if (stream->active[i].order < stream->active[oldest].order)
+			oldest = i;
+	}
+	release_active_voice(&stream->active[oldest]);
+	return oldest;
+}
+
+static void release_audio_stream_segment(AUDIO_STREAM_SEGMENT *segment)
+{
+	if (segment && segment->raw_data)
+	{
+		HeapFree(GetProcessHeap(), 0, segment->raw_data);
+		segment->raw_data = 0;
+		segment->raw_size = 0;
+	}
+}
+
+static void add_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
+{
+	segment->prev = 0;
+	segment->next = stream->segments;
+	if (stream->segments)
+		stream->segments->prev = segment;
+	stream->segments = segment;
+}
+
+static void play_segment_from_position(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment, DWORD byte_pos)
+{
+	WAVEFORMATEX wfx;
+	unsigned int pcm_bytes = 0;
+	short *pcm;
+	DSBUFFERDESC desc;
+	IDirectSoundBuffer *buffer = 0;
+	void *lock_ptr1 = 0;
+	void *lock_ptr2 = 0;
+	DWORD lock_bytes1 = 0;
+	DWORD lock_bytes2 = 0;
+	int slot;
+
+	if (!stream || !segment || !segment->raw_data || !direct_sound)
+		return;
+
+	pcm = decode_wav_to_pcm16(segment->raw_data, segment->raw_size, &wfx, &pcm_bytes);
+	if (!pcm)
+		return;
+
+	memset(&desc, 0, sizeof(desc));
+	desc.dwSize = sizeof(desc);
+	desc.dwFlags = DSBCAPS_LOCDEFER | DSBCAPS_CTRLVOLUME;
+	desc.dwBufferBytes = pcm_bytes;
+	desc.lpwfxFormat = &wfx;
+
+	if (direct_sound->lpVtbl->CreateSoundBuffer(direct_sound, &desc, &buffer, 0) < 0)
+	{
+		HeapFree(GetProcessHeap(), 0, pcm);
+		return;
+	}
+
+	if (buffer->lpVtbl->Lock(buffer, 0, pcm_bytes, &lock_ptr1, &lock_bytes1, &lock_ptr2, &lock_bytes2, 0) >= 0)
+	{
+		if (lock_ptr1 && lock_bytes1)
+			memcpy(lock_ptr1, pcm, lock_bytes1);
+		if (lock_ptr2 && lock_bytes2)
+			memcpy(lock_ptr2, (const unsigned char *)pcm + lock_bytes1, lock_bytes2);
+		buffer->lpVtbl->Unlock(buffer, lock_ptr1, lock_bytes1, lock_ptr2, lock_bytes2);
+	}
+	HeapFree(GetProcessHeap(), 0, pcm);
+
+	slot = find_free_voice_slot(stream);
+	stream->active[slot].buffer = buffer;
+	stream->active[slot].segment = segment;
+	stream->active[slot].order = ++stream->next_order;
+
+	buffer->lpVtbl->SetVolume(buffer, stream->volume_db);
+	if (byte_pos < pcm_bytes)
+		buffer->lpVtbl->SetCurrentPosition(buffer, byte_pos);
+	buffer->lpVtbl->Play(buffer, 0, 0, 0);
+	stream->playing = segment;
+}
 
 // FUNCTION: 0x475e90
 void initialise_audio_stream_system(void)
@@ -82,15 +486,15 @@ void deinitialise_audio_stream_system(void)
 		AUDIO_STREAM_SEGMENT *next_segment;
 
 		next_stream = stream->next;
+		release_stream_buffer(stream);
 
 		for (segment = stream->segments; segment; segment = next_segment)
 		{
 			next_segment = segment->next;
-			release_audio_stream_segment(stream, segment);
+			release_audio_stream_segment(segment);
 			safe_free(audio_stream_memory_pool, segment);
 		}
 
-		deinitialise_audio_stream_performance(stream);
 		safe_free(audio_stream_memory_pool, stream);
 	}
 
@@ -101,503 +505,195 @@ void deinitialise_audio_stream_system(void)
 // FUNCTION: 0x475f20
 AUDIO_STREAM *create_audio_stream(void)
 {
-	if (!audio_stream_system_initialised)
+	AUDIO_STREAM *stream;
+
+	if (!audio_stream_system_initialised || !direct_sound)
 		return 0;
+
+	stream = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM), 0);
+	memset(stream, 0, sizeof(AUDIO_STREAM));
+	stream->volume_db = DSBVOLUME_MAX;
+	stream->prev = 0;
+	stream->next = audio_streams;
 	if (audio_streams)
-	{
-		audio_streams->prev = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM), 0);
-		memset(audio_streams->prev, 0, sizeof(AUDIO_STREAM));
-		audio_streams->prev->prev = 0;
-		audio_streams->prev->next = audio_streams;
-		audio_streams = audio_streams->prev;
-	}
-	else
-	{
-		audio_streams = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM), 0);
-		memset(audio_streams, 0, sizeof(AUDIO_STREAM));
-		audio_streams->prev = 0;
-		audio_streams->next = 0;
-	}
-	if (!initialise_audio_stream_performance(audio_streams))
-		return 0;
-	return audio_streams;
+		audio_streams->prev = stream;
+	audio_streams = stream;
+	return stream;
 }
 
 // FUNCTION: 0x475ff0
-void destroy_audio_stream(void *void_stream)
+void destroy_audio_stream(AUDIO_STREAM *stream)
 {
-	AUDIO_STREAM *stream;
 	AUDIO_STREAM_SEGMENT *segment;
 	AUDIO_STREAM_SEGMENT *next_segment;
 
-	if (!audio_stream_system_initialised)
+	if (!audio_stream_system_initialised || !stream)
 		return;
-	stream = void_stream;
+
+	release_stream_buffer(stream);
 
 	for (segment = stream->segments; segment; segment = next_segment)
 	{
 		next_segment = segment->next;
-		release_audio_stream_segment(void_stream, segment);
+		release_audio_stream_segment(segment);
 		safe_free(audio_stream_memory_pool, segment);
 	}
 
-	deinitialise_audio_stream_performance(stream);
 	if (stream->prev)
 		stream->prev->next = stream->next;
 	else
 		audio_streams = stream->next;
 	if (stream->next)
 		stream->next->prev = stream->prev;
+
 	safe_free(audio_stream_memory_pool, stream);
 }
 
-// FUNCTION: 0x476080
-int initialise_audio_stream_performance(AUDIO_STREAM *stream)
+// FUNCTION: 0x476160
+AUDIO_STREAM_SEGMENT *load_audio_stream_segment(AUDIO_STREAM *stream, char *filename)
 {
-	GUID notification;
+	FILE *fp;
+	long size;
+	unsigned char *buf;
+	AUDIO_STREAM_SEGMENT *segment;
 
-	if (!audio_stream_system_initialised)
+	if (!stream || !filename || !filename[0])
 		return 0;
-	if (CoCreateInstance(&CLSID_DirectMusicPerformance, 0, CLSCTX_INPROC, &IID_IDirectMusicPerformance8,
-		(void **)&stream->performance) < 0)
+
+	fp = fopen(filename, "rb");
+	if (!fp)
 		return 0;
-	if (stream->performance->lpVtbl->InitAudio(stream->performance, 0, 0, main_window, DMUS_APATH_DYNAMIC_STEREO, 128,
-		DMUS_AUDIOF_ALL, 0) < 0)
+	fseek(fp, 0, SEEK_END);
+	size = ftell(fp);
+	fseek(fp, 0, SEEK_SET);
+	if (size <= 0)
+	{
+		fclose(fp);
 		return 0;
-	if (CoCreateInstance(&CLSID_DirectMusicLoader, 0, CLSCTX_INPROC, &IID_IDirectMusicLoader8,
-		(void **)&stream->loader) < 0)
+	}
+	buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)size);
+	if (!buf)
+	{
+		fclose(fp);
 		return 0;
-	notification = GUID_NOTIFICATION_SEGMENT;
-	if (stream->performance->lpVtbl->AddNotificationType(stream->performance, &notification) < 0)
+	}
+	if (fread(buf, 1, (size_t)size, fp) != (size_t)size)
+	{
+		HeapFree(GetProcessHeap(), 0, buf);
+		fclose(fp);
 		return 0;
-	stream->event = CreateEventA(0, FALSE, FALSE, 0);
-	if (stream->performance->lpVtbl->SetNotificationHandle(stream->performance, stream->event, 0) < 0)
+	}
+	fclose(fp);
+
+	segment = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM_SEGMENT), 0);
+	memset(segment, 0, sizeof(AUDIO_STREAM_SEGMENT));
+	segment->raw_data = buf;
+	segment->raw_size = (unsigned int)size;
+	add_audio_stream_segment(stream, segment);
+	return segment;
+}
+
+// FUNCTION: 0x476250
+int update_audio_stream(AUDIO_STREAM *stream)
+{
+	int i;
+
+	if (!stream)
 		return 0;
+	reap_finished_voices(stream);
+	if (!stream->playing)
+		return 0;
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
+	{
+		if (stream->active[i].buffer && stream->active[i].segment == stream->playing)
+			return 0;
+	}
+	stream->playing = 0;
 	return 1;
 }
 
-// FUNCTION: 0x476150
-void deinitialise_audio_stream_performance(AUDIO_STREAM *stream)
-{
-	if (!audio_stream_system_initialised)
-		return;
-	stop_audio_stream(stream);
-	if (stream->event)
-	{
-		CloseHandle(stream->event);
-		stream->event = 0;
-	}
-	if (stream->loader)
-	{
-		stream->loader->lpVtbl->Release(stream->loader);
-		stream->loader = 0;
-	}
-	if (stream->performance)
-	{
-		stream->performance->lpVtbl->CloseDown(stream->performance);
-		stream->performance->lpVtbl->Release(stream->performance);
-		stream->performance = 0;
-	}
-}
-
-// FUNCTION: 0x4761c0
-AUDIO_STREAM_SEGMENT *load_audio_stream_segment(void *void_stream, char *filename)
-{
-	AUDIO_STREAM *stream;
-	AUDIO_STREAM_SEGMENT segment;
-
-	if (!audio_stream_system_initialised)
-		return 0;
-	stream = void_stream;
-	if (!file_exists(filename))
-	{
-#line 469 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Could not find %s", filename);
-	}
-	char_to_wchar(stream->filename, (unsigned char *)filename);
-	if (stream->loader->lpVtbl->LoadObjectFromFile(stream->loader, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8,
-		stream->filename, (void **)&segment.segment) < 0)
-		return 0;
-	if (segment.segment->lpVtbl->Download(segment.segment, stream->performance) < 0)
-		return 0;
-	set_audio_stream_segment_length(filename, segment.segment, stream->performance);
-	add_audio_stream_segment(stream, &segment);
-	return stream->segments;
-}
-
-// FUNCTION: 0x476270
-void release_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
-{
-	if (!audio_stream_system_initialised || !segment->segment)
-		return;
-	stop_audio_stream(stream);
-	if (segment->segment->lpVtbl->Unload(segment->segment, stream->performance) < 0)
-		return;
-	segment->segment->lpVtbl->Release(segment->segment);
-}
-
-// FUNCTION: 0x4762b0
-int update_audio_stream(void *void_stream)
-{
-	AUDIO_STREAM *stream;
-	DMUS_NOTIFICATION_PMSG *message;
-
-	if (!audio_stream_system_initialised)
-		return 0;
-	if (!((AUDIO_STREAM *)void_stream)->segments)
-		return 0;
-	stream = void_stream;
-	WaitForSingleObject(stream->event, 0);
-
-	while (stream->performance->lpVtbl->GetNotificationPMsg(stream->performance, &message) == S_OK)
-	{
-		if (memcmp(&message->guidNotificationType, &GUID_NOTIFICATION_SEGMENT, sizeof(GUID)) == 0)
-		{
-			if (message->dwNotificationOption == DMUS_NOTIFICATION_SEGSTART)
-			{
-				if (stream->segment_state)
-				{
-					stream->segment_state->lpVtbl->Release(stream->segment_state);
-					stream->segment_state = 0;
-				}
-				message->punkUser->lpVtbl->QueryInterface(message->punkUser, &IID_IDirectMusicSegmentState8,
-					(void **)&stream->segment_state);
-			}
-			if (message->dwNotificationOption == DMUS_NOTIFICATION_SEGEND)
-			{
-				stop_audio_stream(void_stream);
-				return 1;
-			}
-		}
-		stream->performance->lpVtbl->FreePMsg(stream->performance, message);
-	}
-
-	return 0;
-}
-
-// FUNCTION: 0x476380
+// FUNCTION: 0x476320
 void play_audio_stream(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
 {
-	if (!audio_stream_system_initialised)
+	if (!stream || !segment)
 		return;
-	stop_audio_stream(stream);
-	if (stream->performance->lpVtbl->PlaySegment(stream->performance, segment->segment, 0, 0, 0) < 0)
-		return;
-	segment->start_point = 0;
-	segment->segment->lpVtbl->SetStartPoint(segment->segment, 0);
+	segment->pause_position = 0;
+	play_segment_from_position(stream, segment, 0);
 }
 
-// FUNCTION: 0x4763d0
-void pause_audio_stream(void *void_stream, void *void_segment)
+// FUNCTION: 0x476370
+void pause_audio_stream(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
 {
-	AUDIO_STREAM *stream;
-	AUDIO_STREAM_SEGMENT *segment;
-	HRESULT result;
+	int i;
 
-	if (!audio_stream_system_initialised)
+	if (!stream || !segment)
 		return;
-	stream = void_stream;
-	segment = void_segment;
-	if (!segment->segment)
-		return;
-	if (stream->segment_state)
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
 	{
-		MUSIC_TIME time;
-		MUSIC_TIME start_time;
-		MUSIC_TIME start_point;
-		MUSIC_TIME loop_start;
-		MUSIC_TIME loop_end;
-		MUSIC_TIME length;
-		DWORD repeats;
+		if (stream->active[i].buffer && stream->active[i].segment == segment)
+		{
+			DWORD play_cursor = 0;
+			DWORD write_cursor = 0;
 
-		result = stream->performance->lpVtbl->GetTime(stream->performance, 0, &time);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 755 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetTime (%s)", get_dx_error_name(result));
+			if (stream->active[i].buffer->lpVtbl->GetCurrentPosition(stream->active[i].buffer, &play_cursor, &write_cursor) >= 0)
+				segment->pause_position = play_cursor;
+			release_active_voice(&stream->active[i]);
 		}
-		result = stream->segment_state->lpVtbl->GetStartTime(stream->segment_state, &start_time);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 762 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetStartTime (%s)", get_dx_error_name(result));
-		}
-		result = segment->segment->lpVtbl->GetStartPoint(segment->segment, &start_point);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 769 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetStartPoint (%s)", get_dx_error_name(result));
-		}
-		result = segment->segment->lpVtbl->GetLoopPoints(segment->segment, &loop_start, &loop_end);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 776 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetLoopPoints (%s)", get_dx_error_name(result));
-		}
-		result = segment->segment->lpVtbl->GetLength(segment->segment, &length);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 783 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetLength (%s)", get_dx_error_name(result));
-		}
-		result = segment->segment->lpVtbl->GetRepeats(segment->segment, &repeats);
-		if (result < 0)
-		{
-			segment->start_point = 0;
-#line 790 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to GetRepeats (%s)", get_dx_error_name(result));
-		}
-		segment->start_point = get_paused_start_point(time, start_time, start_point, loop_start, loop_end, length, repeats);
 	}
-	else
-	{
-#line 799 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to work out the offset - so music will unpause from the start of segment");
-		segment->start_point = 0;
-	}
-	result = stream->performance->lpVtbl->StopEx(stream->performance, segment->segment, 0, DMUS_SEGF_DEFAULT);
-	if (result < 0)
-	{
-#line 810 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to pause sound stream (%s)", get_dx_error_name(result));
-	}
+	if (stream->playing == segment)
+		stream->playing = 0;
 }
 
-// FUNCTION: 0x476650
-void resume_audio_stream(void *void_stream, void *void_segment)
+// FUNCTION: 0x476560
+void resume_audio_stream(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
 {
-	AUDIO_STREAM *stream;
-	AUDIO_STREAM_SEGMENT *segment;
-	HRESULT result;
-
-	if (!audio_stream_system_initialised)
+	if (!stream || !segment)
 		return;
-	stream = void_stream;
-	segment = void_segment;
-	if (!segment->segment)
-		return;
-	if (segment->segment->lpVtbl->SetStartPoint(segment->segment, segment->start_point) < 0)
-	{
-#line 854 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to set start point to current paused position");
-		if (segment->segment->lpVtbl->SetStartPoint(segment->segment, 0) < 0)
-		{
-#line 859 "\modules5\sound\pc\a_stream.c"
-			set_error_location(__FILE__, __LINE__, 0);
-			error_printf("Failed to set start point to zero");
-		}
-	}
-	result = stream->performance->lpVtbl->PlaySegmentEx(stream->performance, segment->segment, 0, 0, 0, 0, 0, 0, 0);
-	if (result < 0)
-	{
-#line 870 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to PlaySegment (%s), 2", get_dx_error_name(result));
-		return;
-	}
-	segment->segment->lpVtbl->SetStartPoint(segment->segment, 0);
+	play_segment_from_position(stream, segment, segment->pause_position);
 }
 
-// FUNCTION: 0x476740
+// FUNCTION: 0x476640
 void stop_audio_stream(AUDIO_STREAM *stream)
 {
-	if (!audio_stream_system_initialised || !stream->segments)
+	if (!stream)
 		return;
-	stream->performance->lpVtbl->Stop(stream->performance, 0, 0, 0, 0);
+	release_stream_buffer(stream);
+	stream->playing = 0;
 }
 
-// FUNCTION: 0x476770
+// FUNCTION: 0x476670
 void set_audio_stream_volume(AUDIO_STREAM *stream, float volume)
 {
-	HRESULT result;
-	LONG master_volume;
+	int index;
+	int i;
 
-	if (!audio_stream_system_initialised)
+	if (!stream)
 		return;
-	master_volume = sound_volume_table[(int)(volume * 255.0f)] + STREAM_VOLUME_OFFSET;
-	result = stream->performance->lpVtbl->SetGlobalParam(stream->performance, &GUID_PerfMasterVolume, &master_volume,
-		sizeof(master_volume));
-	if (result < 0)
+	if (volume < 0.0f)
+		volume = 0.0f;
+	else if (volume > 1.0f)
+		volume = 1.0f;
+	index = (int)(volume * 255.0f);
+	stream->volume_db = sound_volume_table[index];
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
 	{
-#line 956 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to SetGlobalParam (%s)", get_dx_error_name(result));
+		if (stream->active[i].buffer)
+			stream->active[i].buffer->lpVtbl->SetVolume(stream->active[i].buffer, stream->volume_db);
 	}
 }
 
-// FUNCTION: 0x476800
+// FUNCTION: 0x4766e0
 int get_audio_stream_playing(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
 {
-	if (!audio_stream_system_initialised || !segment->segment)
+	int i;
+
+	if (!stream || !segment)
 		return 0;
-	if (stream->performance->lpVtbl->IsPlaying(stream->performance, segment->segment, 0) == S_OK)
-		return 1;
+	reap_finished_voices(stream);
+	for (i = 0; i < MAX_ACTIVE_SPEECH_VOICES; i++)
+	{
+		if (stream->active[i].buffer && stream->active[i].segment == segment)
+			return 1;
+	}
 	return 0;
-}
-
-// FUNCTION: 0x476830
-void set_audio_stream_segment_length(char *filename, IDirectMusicSegment8 *segment, IDirectMusicPerformance8 *performance)
-{
-	HRESULT result;
-	MUSIC_TIME length;
-	CHUNK_HEADER chunk;
-	double tempo;
-	FACT_CHUNK fact;
-	int format_found = 0;
-	int fact_found = 0;
-	FILE *fp;
-	double seconds;
-	WAVEFORMATEX format;
-
-	tempo = 120.0;
-	if (!audio_stream_system_initialised)
-		return;
-	fp = safe_fopen(filename, "rb");
-	if (!fp)
-	{
-#line 1066 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to set the length of %s", filename);
-	}
-	safe_fseek(fp, 12, SEEK_SET);
-
-	while (safe_fread(&chunk, sizeof(chunk), 1, fp) == 1)
-	{
-		void *data;
-
-		if (chunk.id == CHUNK_ID_FMT)
-		{
-			data = safe_malloc_aligned_memory(audio_stream_memory_pool, chunk.size, 0);
-			safe_fread(data, chunk.size, 1, fp);
-			memcpy(&format, data, sizeof(format));
-			safe_free(audio_stream_memory_pool, data);
-			format_found = 1;
-		}
-		else if (chunk.id == CHUNK_ID_FACT)
-		{
-			data = safe_malloc_aligned_memory(audio_stream_memory_pool, chunk.size, 0);
-			safe_fread(data, chunk.size, 1, fp);
-			memcpy(&fact, data, sizeof(fact));
-			safe_free(audio_stream_memory_pool, data);
-			fact_found = 1;
-		}
-		else
-			safe_fseek(fp, chunk.size, SEEK_CUR);
-	}
-
-	if (!format_found)
-	{
-#line 1100 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Could not find the format chunk in wav file: %s", filename);
-	}
-	if (!fact_found)
-	{
-#line 1105 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Could not find the fact chunk in wav file (all compressed wavs should have this chunk): %s", filename);
-	}
-	safe_fclose(fp);
-	seconds = (double)fact.number_of_samples / (double)format.nSamplesPerSec;
-	length = seconds * DMUS_PPQ * tempo / 60.0;
-	result = segment->lpVtbl->SetLength(segment, length);
-	if (result < 0)
-	{
-#line 1120 "\modules5\sound\pc\a_stream.c"
-		set_error_location(__FILE__, __LINE__, 0);
-		error_printf("Failed to set wav length - setting to 1 (resuming a pause will restart) (%s)", get_dx_error_name(result));
-		segment->lpVtbl->SetLength(segment, 1);
-	}
-}
-
-// FUNCTION: 0x476a80
-MUSIC_TIME get_paused_start_point(MUSIC_TIME time, MUSIC_TIME start_time, MUSIC_TIME start_point, MUSIC_TIME loop_start,
-	MUSIC_TIME loop_end, MUSIC_TIME length, DWORD repeats)
-{
-	__int64 offset = time - (start_time - start_point);
-	__int64 end64 = loop_end ? loop_end : length;
-	__int64 start64 = loop_start;
-
-	if (repeats && end64 > start64 && end64 > start_point)
-	{
-		__int64 limit;
-
-		if (repeats != -1 && offset > (limit = start64 + (end64 - start64) * (int)repeats))
-			offset -= (end64 - start64) * repeats;
-		else if (offset > start64)
-			offset = start64 + (offset - start64) % (end64 - start64);
-	}
-	if (offset < 0x7fffffff)
-		return offset;
-	return 0x7fffffff;
-}
-
-// FUNCTION: 0x476bc0
-void add_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
-{
-	AUDIO_STREAM_SEGMENT *head;
-
-	if (!audio_stream_system_initialised)
-		return;
-	head = stream->segments;
-	if (head)
-	{
-		head->prev = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM_SEGMENT), 0);
-		memcpy(head->prev, segment, sizeof(AUDIO_STREAM_SEGMENT));
-		head->prev->prev = 0;
-		head->prev->next = head;
-		stream->segments = head->prev;
-	}
-	else
-	{
-		head = safe_malloc_aligned_memory(audio_stream_memory_pool, sizeof(AUDIO_STREAM_SEGMENT), 0);
-		memcpy(head, segment, sizeof(AUDIO_STREAM_SEGMENT));
-		head->prev = 0;
-		head->next = 0;
-		stream->segments = head;
-	}
-}
-
-// FUNCTION: 0x476c80
-void remove_audio_stream_segment(AUDIO_STREAM *stream, AUDIO_STREAM_SEGMENT *segment)
-{
-	if (!audio_stream_system_initialised)
-		return;
-	if (segment->prev)
-		segment->prev->next = segment->next;
-	else
-		stream->segments = segment->next;
-	if (segment->next)
-		segment->next->prev = segment->prev;
-	safe_free(audio_stream_memory_pool, segment);
-}
-
-// FUNCTION: 0x476cc0
-void free_audio_stream_segments(AUDIO_STREAM *stream)
-{
-	AUDIO_STREAM_SEGMENT *segment;
-	AUDIO_STREAM_SEGMENT *next_segment;
-
-	for (segment = stream->segments; segment; segment = next_segment)
-	{
-		next_segment = segment->next;
-		safe_free(audio_stream_memory_pool, segment);
-	}
-
-	stream->segments = 0;
 }
