@@ -146,8 +146,6 @@ void game_inner_loop(int update_visual, int update_entity)
 		game_delta_time_end_frame();
 	else
 		set_game_delta_time(0.0f);
-	if (update_visual)
-		update_background(1);
 	if (update_entity)
 	{
 		int gameloop_rb_iterations = gameloop_get_rigid_body_iterations();
@@ -179,14 +177,15 @@ void game_inner_loop(int update_visual, int update_entity)
 		if (get_gameflow_race_state() != RACE_STATE_TYPE_PAUSED)
 			update_ingame_once_per_frame();
 	}
+	update_entities(ENTITY_SUB_TYPE_UPDATE_DIRECTOR);
+	update_session_car_translucencies();
 	if (update_visual)
 	{
+		update_background(1);
 		memory_card_begin_batch_processing();
 		update_background(2);
 		memory_card_end_batch_processing();
 	}
-	update_entities(ENTITY_SUB_TYPE_UPDATE_DIRECTOR);
-	update_session_car_translucencies();
 	if (update_entity == 1)
 		update_entities(ENTITY_SUB_TYPE_UPDATE_SOUND_EFFECT);
 	if (update_entity)
